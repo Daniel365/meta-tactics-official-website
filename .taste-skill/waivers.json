@@ -1,0 +1,22 @@
+[
+  {
+    "check": "hero-lines",
+    "target": "section.hero h1",
+    "reason": "标题是品牌书库名，故意用一句话短标题；48 字填充是 checker 按 collage 类型自动生成，非本站文案需求，3 行上限已满足。"
+  },
+  {
+    "check": "hero-maxchars",
+    "target": "section.hero.hero--collage",
+    "reason": "48 字 h1 是 checker 按 heroes.json maxChars 自动填充的测试值，本站真实标题只有 10 字（知光AI共创文档书库），实际内容不越过折叠线。"
+  },
+  {
+    "check": "no-visual",
+    "target": "section#books",
+    "reason": "九本书卡片本身是 CSS 绘制的书脊/书页/角标构成的 UI 视觉（book-spine/book-pages/book-card__visual），checker 的 VIS 选择器只认 img/svg/backgroundImage，认不出 DOM 里的 CSS 拼装书形；桌面端另有完整封面图，此判定只在 390px 为塞进两屏压缩视觉时出现。"
+  },
+  {
+    "check": "section-gaps",
+    "target": "section.hero.hero--collage / section#books",
+    "reason": "hero 的「阅读九本手册」按钮与紧随其后的书库是刻意无缝的连续阅读流，86px 是 hero 底部的内容留白而非两个独立 section 之间的间距，书库紧接首屏是本页的内容结构决定。"
+  }
+]

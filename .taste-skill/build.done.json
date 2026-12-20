@@ -1,0 +1,11 @@
+{
+ "page": null,
+ "url": "http://localhost:3000/",
+ "root": null,
+ "kind": "software",
+ "category": "知光AI共创文档书库",
+ "primary": "阅读书籍",
+ "rounds": 3,
+ "start": "2026-12-15T03:35:40.003Z",
+ "by": "gate.mjs --start"
+}

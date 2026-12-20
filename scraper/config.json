@@ -1,0 +1,9 @@
+{
+  "columns": [
+    "https://caidog.ai/column/xinran"
+  ],
+  "options": {
+    "downloadImages": true,
+    "zeroWidthClean": true
+  }
+}

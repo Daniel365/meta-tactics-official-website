@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675">
+<rect width="1200" height="675" rx="24" fill="#f4f6f2"/>
+<rect x="40" y="40" width="1120" height="595" rx="16" fill="#fff" stroke="#d8ded6" stroke-width="2"/>
+<rect x="40" y="40" width="360" height="595" rx="16" fill="#162a17"/>
+<text x="72" y="96" fill="#c6f19d" font-family="monospace" font-size="22">CONTENTS / 48</text>
+<g font-family="sans-serif" fill="#c6d8c4" font-size="18">
+<text x="72" y="150">01  起盘前的准备</text><text x="72" y="210">02  账号与人设定位</text><text x="72" y="270">03  内容生产节奏</text><text x="72" y="330">04  引流钩子设计</text><text x="72" y="390">05  私域承接话术</text><text x="72" y="450">06  销转 SOP</text><text x="72" y="510">07  复盘与迭代</text>
+</g>
+<rect x="72" y="122" width="300" height="44" rx="8" fill="#c6f19d"/>
+<text x="72" y="150" fill="#0f1f10" font-family="sans-serif" font-size="18" font-weight="700">01  起盘前的准备</text>
+<g font-family="sans-serif" fill="#1d2a1e" font-size="20">
+<text x="450" y="100" font-size="28" font-weight="700">起盘前的准备</text>
+<rect x="450" y="130" width="640" height="12" rx="6" fill="#e3e8e1"/><rect x="450" y="160" width="580" height="12" rx="6" fill="#e3e8e1"/><rect x="450" y="190" width="610" height="12" rx="6" fill="#e3e8e1"/>
+<rect x="450" y="240" width="640" height="12" rx="6" fill="#e3e8e1"/><rect x="450" y="270" width="500" height="12" rx="6" fill="#e3e8e1"/>
+<rect x="450" y="320" width="640" height="12" rx="6" fill="#e3e8e1"/><rect x="450" y="350" width="620" height="12" rx="6" fill="#e3e8e1"/><rect x="450" y="380" width="400" height="12" rx="6" fill="#e3e8e1"/>
+</g>
+<rect x="450" y="440" width="220" height="56" rx="28" fill="#0f1f10"/>
+<text x="492" y="476" fill="#fff" font-family="sans-serif" font-size="18">下一章 →</text>
+</svg>

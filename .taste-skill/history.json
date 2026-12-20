@@ -1,0 +1,20 @@
+{
+  "palettes": [
+    "forest-pale-lime"
+  ],
+  "types": [
+    "geist"
+  ],
+  "dealt": [
+    "onest",
+    "geist",
+    "plex"
+  ],
+  "moments": [
+    {
+      "id": "pinned-chapters",
+      "at": "2026-12-15T03:35:40.132Z",
+      "seed": "f0c415c4"
+    }
+  ]
+}
