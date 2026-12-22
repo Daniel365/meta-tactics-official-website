@@ -1,0 +1,160 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap');
+/*
+ ---break---
+ */
+/*
+ * shadcn-vue 基础层
+ * 只引入 theme + utilities，不引入 preflight：站点原有的 public/assets/system.css
+ * 已经有一套自己的 reset，preflight 会把 h1/p 的边距清掉、把首页排版打乱。
+ * 后台（/admin）自己写了一份作用域内的 reset，见文件底部。
+ */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+
+@source "../../../app/**/*.{vue,ts}";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-heading: "Space Grotesk", "Geist", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, Menlo, monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+/* 后台配色：站点 Identity Atelier 调色（#090B0E 墨黑 + #FF4D2E 信号朱红） */
+:root,
+.dark {
+  --radius: 0.5rem;
+  --background: #0b0d11;
+  --foreground: #ebf0f5;
+  --card: #0f1319;
+  --card-foreground: #ebf0f5;
+  --popover: #12171e;
+  --popover-foreground: #ebf0f5;
+  --primary: #ff4d2e;
+  --primary-foreground: #ffffff;
+  --secondary: #171d26;
+  --secondary-foreground: #ebf0f5;
+  --muted: #161c24;
+  --muted-foreground: #8e99a8;
+  --accent: #1c2430;
+  --accent-foreground: #f4f7fa;
+  --destructive: #ff5a4a;
+  --destructive-foreground: #ffffff;
+  --border: #232a35;
+  --input: #2a3340;
+  --ring: #ff4d2e;
+  --sidebar: #0d1015;
+  --sidebar-foreground: #ebf0f5;
+  --sidebar-primary: #ff4d2e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #171d26;
+  --sidebar-accent-foreground: #f4f7fa;
+  --sidebar-border: #1e252f;
+  --sidebar-ring: #ff4d2e;
+}
+
+/*
+ * 后台设计令牌：dark 为默认，[data-admin][data-adm-theme='light'] 覆盖成纸白。
+ * 页面里的硬编码颜色已统一替换为 var(--adm-*, 原值) 的写法，所以加一组浅色值就能整体换肤。
+ */
+[data-admin] {
+  --adm-bg: #0b0d11; --adm-bg2: #0b0e13; --adm-bg3: #0e1218; --adm-bg4: #080a0d;
+  --adm-surface: #0d1015; --adm-surface2: #0f1319; --adm-surface3: #10141a; --adm-surface4: #10151c;
+  --adm-surface5: #121820; --adm-surface6: #131820; --adm-popover: #12171e;
+  --adm-hover: #141a22; --adm-active: #161d26; --adm-mutedbg: #161c24; --adm-mutedbg2: #171d26;
+  --adm-line: #1a212b; --adm-line2: #1b222b; --adm-line3: #1c232d; --adm-line4: #1e252f; --adm-line5: #232a35; --adm-input: #2a3340;
+  --adm-ink: #ebf0f5; --adm-ink2: #c8d0da; --adm-ink3: #d8dfe7;
+  --adm-ink-muted: #a3adbb; --adm-ink-muted2: #8e99a8; --adm-ink-dim: #7d8798; --adm-ink-dim2: #6f7a89;
+  --adm-ink-dim3: #67717f; --adm-ink-dim4: #5c6572; --adm-ink-dim5: #4f5866; --adm-ink-dim6: #3b4451; --adm-ink-dim7: #3a4553; --adm-ink-dim8: #35404f;
+  --adm-accent: #ff4d2e; --adm-accent-soft-ink: #ff8a76; --adm-accent-soft-ink2: #ffb3a4;
+  --adm-ok: #4ade80; --adm-warn: #fbbf24;
+  --adm-accent-weak: rgba(255, 77, 46, 0.08);
+  --adm-accent-weak2: rgba(255, 77, 46, 0.4);
+  --adm-topbar-bg: rgba(11, 13, 17, 0.82);
+}
+[data-admin][data-adm-theme='light'] {
+  --adm-bg: #f6f4ef; --adm-bg2: #f4f1ea; --adm-bg3: #fbfaf7; --adm-bg4: #efece4;
+  --adm-surface: #ffffff; --adm-surface2: #ffffff; --adm-surface3: #fbfaf7; --adm-surface4: #f7f5f0;
+  --adm-surface5: #ffffff; --adm-surface6: #faf8f4; --adm-popover: #ffffff;
+  --adm-hover: #f1eee6; --adm-active: #eae5da; --adm-mutedbg: #f4f1ea; --adm-mutedbg2: #f1eee6;
+  --adm-line: #e4dfd3; --adm-line2: #e6e1d5; --adm-line3: #e2dccd; --adm-line4: #ddd6c6; --adm-line5: #d9d2c2; --adm-input: #d6cfbe;
+  --adm-ink: #1c1a16; --adm-ink2: #3a352d; --adm-ink3: #2a251e;
+  --adm-ink-muted: #6b6459; --adm-ink-muted2: #7a7266; --adm-ink-dim: #8a8275; --adm-ink-dim2: #938b7d;
+  --adm-ink-dim3: #9b9385; --adm-ink-dim4: #a8a090; --adm-ink-dim5: #b4ac9c; --adm-ink-dim6: #c2baa9; --adm-ink-dim7: #cdc5b4; --adm-ink-dim8: #d6cfbe;
+  --adm-accent: #e23b1c; --adm-accent-soft-ink: #c8351a; --adm-accent-soft-ink2: #b5301a;
+  --adm-ok: #1f9d55; --adm-warn: #b7791f;
+  --adm-accent-weak: rgba(226, 59, 28, 0.08);
+  --adm-accent-weak2: rgba(226, 59, 28, 0.35);
+  --adm-topbar-bg: rgba(246, 244, 239, 0.86);
+  /* 同时把 shadcn 语义色也换掉：按钮、输入框、表格、弹窗都跟着变 */
+  --background: #f6f4ef; --foreground: #1c1a16;
+  --card: #ffffff; --card-foreground: #1c1a16;
+  --popover: #ffffff; --popover-foreground: #1c1a16;
+  --primary: #e23b1c; --primary-foreground: #ffffff;
+  --secondary: #f1eee6; --secondary-foreground: #1c1a16;
+  --muted: #f1eee6; --muted-foreground: #7a7266;
+  --accent: #eae5da; --accent-foreground: #1c1a16;
+  --destructive: #d92d20; --destructive-foreground: #ffffff;
+  --border: #e4dfd3; --input: #d9d2c2; --ring: #e23b1c;
+  --sidebar: #fbfaf7; --sidebar-foreground: #1c1a16;
+  --sidebar-accent: #f1eee6; --sidebar-accent-foreground: #1c1a16;
+  --sidebar-border: #e4dfd3;
+}
+
+/*
+ * 后台作用域内的最小 reset（替代 preflight）。
+ * 必须写进 @layer base：不带 layer 的规则会压过 utilities 层，
+ * 把 shadcn 按钮的 bg-primary / border / padding 全部清零。
+ */
+@layer base {
+  [data-admin] :where(*, *::before, *::after) { box-sizing: border-box; }
+  [data-admin] :where(h1, h2, h3, h4, p, figure, blockquote, dl, dd) { margin: 0; }
+  [data-admin] :where(ul, ol) { list-style: none; margin: 0; padding: 0; }
+  [data-admin] :where(img, svg, video, canvas) { display: block; max-width: 100%; }
+  [data-admin] :where(input, textarea, select, button) { font: inherit; color: inherit; margin: 0; }
+  [data-admin] :where(button) { background: none; border: 0; padding: 0; cursor: pointer; }
+  [data-admin] :where(a) { color: inherit; text-decoration: none; }
+  [data-admin] :where(textarea) { resize: vertical; }
+  [data-admin] :where(h1, h2, h3, h4) { text-wrap: initial; }
+  /* 表格默认 nowrap 会让带操作列的后台表格横向溢出：操作组允许换行，其余列保持 nowrap */
+  [data-admin] :where([data-slot='table-cell'], [data-slot='table-head']) { white-space: nowrap; }
+  [data-admin] { background: var(--background); color: var(--foreground); }
+  [data-admin] * { border-color: var(--border); }
+}

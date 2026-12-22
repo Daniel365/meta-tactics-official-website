@@ -1,16 +1,17 @@
-/* taste skill · dealt palette: forest-pale-lime + geist (software / AI 文档库) */
+/* taste skill · 个人主页：Identity Atelier 调色（#090B0E + 信号朱红） */
 
 /* Nuxt 的挂载容器：让它不生成盒子，body 的直接子元素就是 header/main/footer */
 #__nuxt { display: contents; }
 
 :root {
-  --p-bg: #0f1f10; --p-surface: #162a17; --p-ink: #ffffff; --p-muted: #9aa39a;
-  --p-accent: #c6f19d; --p-accent-ink: #0f1f10; --p-action: #c6f19d; --p-action-ink: #0f1f10;
-  --p-inv-bg: #ffffff; --p-inv-surface: #ecedec; --p-inv-ink: #0f1f10; --p-inv-muted: #606c60;
-  --p-inv-accent: #0f1f10; --p-inv-accent-ink: #ffffff; --p-inv-action: #0f1f10; --p-inv-action-ink: #ffffff;
-  --font-display: "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --p-bg: #090B0E; --p-surface: #0F1319; --p-ink: #EBF0F5; --p-muted: #8E99A8;
+  --p-accent: #FF4D2E; --p-accent-ink: #FFFFFF; --p-action: #FF4D2E; --p-action-ink: #FFFFFF;
+  --p-inv-bg: #F4F2ED; --p-inv-surface: #ECE9E2; --p-inv-ink: #14171C; --p-inv-muted: #5A616B;
+  --p-inv-accent: #E03E1F; --p-inv-accent-ink: #FFFFFF; --p-inv-action: #E03E1F; --p-inv-action-ink: #FFFFFF;
+  --p-line: #232A35; --p-surface-2: #151B23;
+  --font-display: "Space Grotesk", "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-text: "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --display-weight: 500;
   --display-tracking: -0.02em;
   --display-tracking-xl: -0.03em;

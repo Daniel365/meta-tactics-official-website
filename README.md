@@ -1,4 +1,6 @@
-# 知光共创文档书库
+# meta-tactics-official-website
+
+元弈官网项目（原 meta-tactics-wiki）。
 
 用 **Nuxt 4** 维护的多卷文档书库：9 篇飞书文档 + 2 份旧 HTML 存档，共 **11 本书 / 235 章**。品牌口径与联系方式走全局配置，联系方式用统一组件，视觉基于 design-taste-frontend skill。
 

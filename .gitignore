@@ -22,3 +22,6 @@ logs
 .env
 .env.*
 !.env.example
+
+# 知识库 SQLite 数据（首次启动自动从 data/books.json 导入）
+.data
