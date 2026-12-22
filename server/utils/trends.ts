@@ -186,6 +186,17 @@ export function saveTrends(db: ReturnType<typeof useDb>, items: Trend[]) {
   tx ? tx(run) : run()
 }
 
+/** 把「抓一轮 + 写库 + 记 meta」收在一处：后台刷新接口和定时任务共用 */
+export async function syncTrends(db: ReturnType<typeof useDb>, query: string) {
+  const q = query.trim() || trendsQuery(db)
+  const { items, status } = await collectTrends(q)
+  saveTrends(db, items)
+  const meta = { query: q, collected_at: new Date().toISOString(), status }
+  setSetting('trends_meta', meta)
+  const ok = Object.values(status).filter((v) => v === 'ok').length
+  return { items, status, meta, count: items.length, ok, total: Object.keys(status).length }
+}
+
 /* ---------- last30days-skill（可选桥接） ---------- */
 
 export function last30daysPath() {
@@ -194,6 +205,18 @@ export function last30daysPath() {
 
 export function last30daysInstalled() {
   return existsSync(resolve(last30daysPath(), 'scripts/last30days.py'))
+}
+
+/** 当前主题词：后台上次抓取用的那个，没抓过就用默认词 */
+export function trendsQuery(db: ReturnType<typeof useDb>): string {
+  const raw = db.prepare("SELECT value FROM settings WHERE key = 'trends_meta'").get() as { value: string } | undefined
+  if (!raw) return 'AI agent'
+  try {
+    const q = String((JSON.parse(raw.value) as { query?: string }).query ?? '').trim()
+    return q || 'AI agent'
+  } catch {
+    return 'AI agent'
+  }
 }
 
 /**

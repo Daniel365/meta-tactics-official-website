@@ -237,3 +237,44 @@ export function saveAihot(db: ReturnType<typeof useDb>, snap: AihotSnapshot) {
 export function aihotSkillInstalled() {
   return existsSync(resolve(process.env.HOME ?? '', '.agents/skills/aihot/SKILL.md'))
 }
+
+/**
+ * 同步一份快照（定时任务与后台「刷新 AIHOT」共用）：
+ * 两个端点各自失败都记在 errors 里，不抛错；两边全空且无缓存才算这次失败。
+ * 缓存里的旧快照留着 —— 拉空了首页也不会突然空掉。
+ */
+export async function syncAihot(
+  db: ReturnType<typeof useDb>,
+  opts: { window?: '24h' | '7d'; mode?: 'selected' | 'all' } = {},
+) {
+  const snap = await fetchAihot(opts)
+  const saved = snap.items.length > 0 || snap.hot.length > 0
+  if (saved) saveAihot(db, snap)
+  const bad = Object.keys(snap.errors)
+  if (!saved && bad.length) {
+    return { snap, message: `两个端点都没拿到数据：${bad.join(',')}`, status: 'error' as const }
+  }
+  return {
+    snap,
+    message: `${snap.hot.length} 热点 / ${snap.items.length} 精选${bad.length ? ` · 失败端点 ${bad.join(',')}` : ''}`,
+  }
+}
+
+/**
+ * 同步一份 AIHOT 快照（定时任务和后台「刷新 AIHOT」共用这一份逻辑）。
+ * 两个端点任一挂掉都不抛错，只记在 errors 里；两边全空才算这次任务失败。
+ */
+export async function syncAihot(db: ReturnType<typeof useDb>, opts: { window?: '24h' | '7d'; mode?: 'selected' | 'all' } = {}) {
+  const snap = await fetchAihot(opts)
+  const saved = snap.items.length > 0 || snap.hot.length > 0
+  if (saved) saveAihot(db, snap)
+  const bad = Object.keys(snap.errors)
+  const message = `${snap.hot.length} 热点 / ${snap.items.length} 精选${bad.length ? ` · 失败端点 ${bad.join(',')}` : ''}`
+  return {
+    snap,
+    message,
+    result: (bad.length === 2 && !saved
+      ? { status: 'error' as const, message: `两个端点都没拿到数据：${bad.join(',')}` }
+      : { message }) satisfies { status?: 'ok' | 'error', message: string },
+  }
+}

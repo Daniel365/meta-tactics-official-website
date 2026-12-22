@@ -131,18 +131,8 @@ main.card-page .card-stage {
 }
 .card-top__status:hover { color: var(--card-accent); border-color: var(--card-accent); }
 .card-top__status-dot { width: 6px; height: 6px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 3px rgba(61, 220, 132, .16); }
-/* 访客的明暗开关：和「后台」pill 同一套玻璃描边，hover 变朱红 */
-.card-top__theme {
-  display: inline-flex; align-items: center; gap: 7px; flex: none;
-  padding: 5px 12px; border-radius: 999px; cursor: pointer;
-  border: 1px solid var(--card-line); background: var(--glass-fill);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-  color: var(--card-muted); font: inherit; letter-spacing: inherit;
-  transition: color .2s ease, border-color .2s ease, background .2s ease;
-}
-.card-top__theme:hover { color: var(--card-accent); border-color: var(--card-accent); }
-.card-top__theme svg { flex: none; transition: transform .4s cubic-bezier(.2,.8,.2,1); }
-.card-top__theme:hover svg { transform: rotate(30deg); }
+/* 访客的明暗开关是 <ThemeTaiji>：样式在组件里，这里不再保留旧 pill 的规则 */
+.card-top .taiji { align-self: center; }
 
 /* ---------- 主栅格 ---------- */
 .card-grid {
@@ -397,9 +387,6 @@ button.card-module {
 @media (max-width: 560px) {
   .card-stage { padding: 20px 20px 28px; gap: 26px; }
   .card-top__label { display: none; }
-  /* 窄屏只留图标 */
-  .card-top__theme { padding: 6px; }
-  .card-top__theme span { display: none; }
   .card-contact { padding: 22px; }
   .card-grid { gap: 28px; }
   .card-slogan__line { font-size: 16px; }

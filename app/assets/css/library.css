@@ -1,24 +1,74 @@
 /* ========== 知识库：书架 + 沉浸式阅读 ========== */
+/*
+ * 主题跟着首页那枚太极走：site_theme cookie 落到 <html data-theme>，
+ * 书架（.kb）和阅读页（.rd）都读同一组 --kb-* 变量。
+ * 之前只有纸白一套，首页切到墨黑，进来还是白纸 —— 现在两套都全，
+ * 且 body 也跟着换底，滚动条、抽屉外面、翻页时的过冲都不再露出白底。
+ */
 .kb, .rd {
   --kb-bg: #faf8f4;
   --kb-panel: #ffffff;
+  --kb-panel-2: #f3efe7;
   --kb-ink: #17191d;
   --kb-muted: #6a707a;
   --kb-line: rgba(23, 25, 29, 0.1);
+  --kb-line-strong: rgba(23, 25, 29, 0.2);
   --kb-accent: #d8381c;
+  --kb-accent-ink: #ffffff;
   --kb-accent-soft: rgba(216, 56, 28, 0.07);
+  --kb-code-bg: #efeae0;
+  --kb-pre-bg: #14171c;
+  --kb-pre-ink: #e6e9ee;
+  --kb-pre-line: #222830;
+  --kb-shadow: 0 26px 60px -34px rgba(23, 25, 29, 0.35);
+  --kb-grain: rgba(23, 25, 29, 0.06);
+  --kb-scrim: rgba(10, 10, 10, 0.4);
   min-height: 100svh;
   background: var(--kb-bg);
   color: var(--kb-ink);
   font-family: "Noto Sans SC", var(--font-text);
   -webkit-font-smoothing: antialiased;
+  transition: background-color .35s ease, color .35s ease;
+}
+/* 墨黑：和首页 .card-page[data-theme='dark'] 同一组色（#090b0e / #0f1319 / #ebf0f5 / #8e99a8 / #ff4d2e） */
+.kb[data-theme='dark'], .rd[data-theme='dark'] {
+  --kb-bg: #090b0e;
+  --kb-panel: #0f1319;
+  --kb-panel-2: #151b23;
+  --kb-ink: #ebf0f5;
+  --kb-muted: #8e99a8;
+  --kb-line: rgba(235, 240, 245, 0.1);
+  --kb-line-strong: rgba(235, 240, 245, 0.2);
+  --kb-accent: #ff4d2e;
+  --kb-accent-ink: #ffffff;
+  --kb-accent-soft: rgba(255, 77, 46, 0.12);
+  --kb-code-bg: #171d26;
+  --kb-pre-bg: #0d1015;
+  --kb-pre-ink: #e6e9ee;
+  --kb-pre-line: #232a35;
+  --kb-shadow: 0 30px 70px -38px rgba(0, 0, 0, 0.9);
+  --kb-grain: rgba(235, 240, 245, 0.07);
+  --kb-scrim: rgba(0, 0, 0, 0.58);
+}
+/* 纸白：上面 .kb, .rd 的默认值就是纸白，不重复写一遍 */
+/*
+ * 页面之外的底色（body / 滚动条轨道 / 移动端过冲）也换，不然暗色下会露一圈白。
+ * <html data-theme> 只由首页 / 书架 / 阅读页这套 useSiteTheme() 写；后台不写这个属性，不受影响。
+ */
+html[data-theme='dark'] body {
+  --bg: #090b0e;
+  --ink: #ebf0f5;
+}
+html[data-theme='light'] body {
+  --bg: #faf8f4;
+  --ink: #17191d;
 }
 
 /* ---------- 书架 ---------- */
 .kb { position: relative; padding: 0 0 120px; }
 .kb__grain {
   position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .5;
-  background-image: radial-gradient(rgba(23, 25, 29, .06) 1px, transparent 1px);
+  background-image: radial-gradient(var(--kb-grain) 1px, transparent 1px);
   background-size: 22px 22px;
   mask-image: radial-gradient(80% 60% at 50% 0%, #000 20%, transparent 90%);
 }
@@ -126,13 +176,13 @@ main.kb > section.kb-shelf {
   font: 500 13px/1 "Noto Sans SC", sans-serif;
   transition: background .2s ease, color .2s ease, border-color .2s ease;
 }
-.kb-book__cta:hover { background: var(--kb-accent); border-color: var(--kb-accent); color: #fff; }
+.kb-book__cta:hover { background: var(--kb-accent); border-color: var(--kb-accent); color: var(--kb-accent-ink); }
 
 .kb-end { max-width: 1180px; margin: 0 auto; padding: 96px clamp(20px, 4vw, 48px) 0; text-align: center; }
 .kb-end__kicker { font: 500 10px/1 var(--font-mono); letter-spacing: 3px; color: var(--kb-muted); }
 .kb-end h2 { margin: 20px 0 28px; font: 600 clamp(28px, 3.4vw, 42px)/1.25 "Noto Serif SC", serif; }
 .kb-end .btn { text-decoration: none; }
-.kb .btn--primary, .rd .btn--primary { background: var(--kb-accent); color: #fff; }
+.kb .btn--primary, .rd .btn--primary { background: var(--kb-accent); color: var(--kb-accent-ink); }
 .kb .btn--primary:hover, .rd .btn--primary:hover { background: color-mix(in oklab, var(--kb-accent) 86%, #14171c); }
 
 /* ---------- 阅读页 ---------- */
@@ -244,12 +294,12 @@ main.kb > section.kb-shelf {
 .rd-md blockquote p:last-child { margin: 0; }
 .rd-md hr { border: 0; height: 1px; background: var(--kb-line); margin: 3em 0; }
 .rd-md code {
-  font: 500 .85em/1.4 var(--font-mono); background: var(--kb-accent-soft); color: var(--kb-accent);
+  font: 500 .85em/1.4 var(--font-mono); background: var(--kb-code-bg); color: var(--kb-ink);
   padding: 2px 6px; border-radius: 5px;
 }
 .rd-md pre {
   margin: 1.6em 0; padding: 18px 20px; overflow: auto; border-radius: 14px;
-  background: #14171c; color: #e6e9ee; border: 1px solid #222830;
+  background: var(--kb-pre-bg); color: var(--kb-pre-ink); border: 1px solid var(--kb-pre-line);
 }
 .rd-md pre code { background: none; color: inherit; padding: 0; font-size: 13.5px; line-height: 1.75; }
 .rd-md table { width: 100%; border-collapse: collapse; margin: 1.6em 0; font-size: 15px; line-height: 1.6; }
@@ -293,7 +343,7 @@ main.kb > section.kb-shelf {
 /* 移动端抽屉 */
 .rd-drawer {
   position: fixed; inset: 0; z-index: 90; display: flex; justify-content: flex-end;
-  background: rgba(10, 10, 10, .4); backdrop-filter: blur(4px);
+  background: var(--kb-scrim); backdrop-filter: blur(4px);
 }
 .rd-drawer__box {
   width: min(360px, 88vw); height: 100%; overflow: auto; padding: 20px;

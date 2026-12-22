@@ -157,22 +157,10 @@ function pubTime(iso?: string) {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 /*
- * 主题：访客自己的，存 site_theme cookie（一年）。
- * 首次访问用 profile.theme 当默认值；SSR 直接按 cookie 出对的主题，不闪。
- * 后台不再管首页主题，顶栏按钮就在首页上。
+ * 主题：访客自己的，存 site_theme cookie（一年），首页 / 书架 / 阅读页共用。
+ * 顶栏那枚太极开关就在首页上，点哪边亮哪边，不弹任何提示。
  */
-const siteTheme = useCookie<'dark' | 'light'>('site_theme', {
-  default: () => (profile.value?.theme === 'light' ? 'light' : 'dark'),
-  sameSite: 'lax',
-  maxAge: 60 * 60 * 24 * 365,
-})
-const theme = computed<'dark' | 'light'>(() => (siteTheme.value === 'light' ? 'light' : 'dark'))
-function toggleTheme() {
-  siteTheme.value = theme.value === 'dark' ? 'light' : 'dark'
-}
-useHead({
-  htmlAttrs: { 'data-theme': theme },
-})
+const { theme, setTheme } = useSiteTheme()
 
 const typing = ref('')
 const roleIndex = ref(0)
@@ -279,23 +267,8 @@ useHead({
         <span class="card-logo">{{ profile.logo }}</span>
         <span class="card-top__label">{{ profile.label }}</span>
         <span class="card-top__dot" aria-hidden="true"></span>
-        <!-- 访客自己的明暗：切纸白 / 切墨黑 -->
-        <button
-          type="button"
-          class="card-top__theme"
-          :aria-label="theme === 'dark' ? '切换到纸白主题' : '切换到墨黑主题'"
-          :title="theme === 'dark' ? '换成纸白（日食）' : '换成墨黑（星河）'"
-          @click="toggleTheme"
-        >
-          <svg v-if="theme === 'dark'" width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.8" />
-            <path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-          </svg>
-          <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M20.2 14.6A8.2 8.2 0 0 1 9.4 3.8a8.4 8.4 0 1 0 10.8 10.8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-          </svg>
-          <span>{{ theme === 'dark' ? '纸白' : '墨黑' }}</span>
-        </button>
+        <!-- 访客自己的明暗：太极开关，暗（月）/ 亮（日）两端，点哪边亮哪边 -->
+        <ThemeTaiji :theme="theme" @update:theme="setTheme" />
         <a class="card-top__status" href="/admin">
           <span class="card-top__status-dot" aria-hidden="true"></span>
           后台
