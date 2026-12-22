@@ -37,7 +37,7 @@ async function login() {
     })
     await navigateTo('/admin/profile')
   } catch (e: any) {
-    error.value = e?.data?.statusMessage || '登录失败，检查口令是否正确'
+    error.value = e?.data?.message || e?.data?.statusMessage || '登录失败，检查口令是否正确'
     token.value = ''
     inputEl.value?.focus()
   } finally {

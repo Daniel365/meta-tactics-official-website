@@ -25,3 +25,6 @@ logs
 
 # 知识库 SQLite 数据（首次启动自动从 data/books.json 导入）
 .data
+
+# 本机工具（不随仓库分发）
+.tools/last30days-skill/

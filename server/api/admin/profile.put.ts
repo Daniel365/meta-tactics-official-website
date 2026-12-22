@@ -3,7 +3,7 @@ const STRINGS = ['logo', 'label', 'brandCjk', 'brandEn', 'nameEn', 'nameCjk', 'l
 export default defineEventHandler(async (event) => {
   requireAdmin(event)
   const body = await readBody<Record<string, unknown>>(event)
-  if (!body || typeof body !== 'object') throw createError({ statusCode: 400, statusMessage: '请求体无效' })
+  if (!body || typeof body !== 'object') throw createError({ statusCode: 400, message: '请求体无效' })
   const current = getProfile()
   for (const f of STRINGS) {
     if (typeof body[f] === 'string') (current as any)[f] = (body[f] as string).trim()

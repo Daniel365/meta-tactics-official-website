@@ -51,7 +51,7 @@ async function submit() {
     confirm.value = ''
     await navigateTo('/admin/profile')
   } catch (e: any) {
-    error.value = e?.data?.statusMessage || '初始化失败，请重试'
+    error.value = e?.data?.message || e?.data?.statusMessage || '初始化失败，请重试'
     // 状态可能已被并发初始化，刷新后按锁定态展示。
     try {
       state.value = await $fetch<SetupState>('/api/admin/setup')

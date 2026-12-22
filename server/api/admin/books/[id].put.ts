@@ -3,11 +3,11 @@ export default defineEventHandler(async (event) => {
   const id = intParam(event, 'id')
   const body = await readBody<Record<string, unknown>>(event)
   const db = useDb()
-  if (!db.prepare('SELECT id FROM books WHERE id = ?').get(id)) throw createError({ statusCode: 404, statusMessage: '专题不存在' })
+  if (!db.prepare('SELECT id FROM books WHERE id = ?').get(id)) throw createError({ statusCode: 404, message: '专题不存在' })
   const title = str(body?.title, '标题', { required: true, max: 80 })
   const slug = slugify(str(body?.slug, '地址', { max: 60 }) || title)
   if (db.prepare('SELECT id FROM books WHERE slug = ? AND id <> ?').get(slug, id))
-    throw createError({ statusCode: 409, statusMessage: `地址 ${slug} 已被占用` })
+    throw createError({ statusCode: 409, message: `地址 ${slug} 已被占用` })
   db.prepare("UPDATE books SET title = ?, slug = ?, subtitle = ?, source_url = ?, published = ?, updated_at = datetime('now') WHERE id = ?").run(
     title,
     slug,

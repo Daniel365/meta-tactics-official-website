@@ -1,50 +1,39 @@
 <script setup lang="ts">
 /**
- * 太极明暗开关：左边一枚月亮（墨黑），右边一枚太阳（纸白），中间一枚太极印。
- * 点哪边就亮哪边 —— 亮的那半边用「它自己」的颜色填上（墨黑=深墨底+月白，纸白=暖纸底+朱砂日），
- * 中间那枚印跟着翻 180°，像太极转了一半。不弹任何提示，点完就是结果。
+ * 太极开关（明暗 toggle）：一枚 switch，不是两个按钮。
+ *   负极 = 阴 = 暗系（墨黑）  ←——  ●  ——→  正极 = 阳 = 亮系（纸白）
+ * 点一下翻到对面：中间的太极盘滑过去并转半圈（阴鱼阳鱼互换位置），轨道跟着换成那一极的底色。
+ * 没有提示、没有 toast，状态就是 aria-checked。
  *
- * 颜色全部走 CSS 变量链，首页（--card-*）、知识库（--kb-*）、后台（--adm-*）都能直接放。
+ * 颜色走 CSS 变量链，首页（--card-*）、知识库（--kb-*）、后台（--adm-*）都能直接放。
  */
 const props = withDefaults(defineProps<{ theme: 'dark' | 'light' }>(), { theme: 'dark' })
 const emit = defineEmits<{ (e: 'update:theme', v: 'dark' | 'light'): void }>()
 
-function pick(next: 'dark' | 'light') {
-  if (next !== props.theme) emit('update:theme', next)
+const isYang = computed(() => props.theme === 'light')
+function toggle() {
+  emit('update:theme', isYang.value ? 'dark' : 'light')
 }
 </script>
 
 <template>
-  <div class="taiji" :data-on="theme" role="group" aria-label="明暗主题">
-    <button
-      type="button"
-      class="taiji__side taiji__side--dark"
-      :aria-pressed="theme === 'dark'"
-      aria-label="墨黑"
-      title="墨黑"
-      @click="pick('dark')"
-    >
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <button
+    type="button"
+    class="taiji"
+    role="switch"
+    :aria-checked="isYang"
+    :aria-label="isYang ? '当前阳（亮系），点击切到阴（暗系）' : '当前阴（暗系），点击切到阳（亮系）'"
+    :title="isYang ? '阳 · 亮系（点一下转阴）' : '阴 · 暗系（点一下转阳）'"
+    @click="toggle"
+  >
+    <!-- 两端：阴（月，暗系） / 阳（日，亮系）。没被太极盘压住的那一端，就是点下去要去的方向 -->
+    <span class="taiji__pole taiji__pole--yin" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none">
         <path d="M20.2 14.6A8.2 8.2 0 0 1 9.4 3.8a8.4 8.4 0 1 0 10.8 10.8Z" fill="currentColor" />
       </svg>
-    </button>
-
-    <svg class="taiji__seal" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="10.4" fill="none" stroke="currentColor" stroke-width="1.5" />
-      <path d="M12 1.6a10.4 10.4 0 1 0 0 20.8 5.2 5.2 0 0 1 0-10.4 5.2 5.2 0 0 0 0-10.4Z" fill="currentColor" />
-      <circle cx="12" cy="6.8" r="1.7" fill="var(--tj-seal-dot, #fff)" />
-      <circle cx="12" cy="17.2" r="1.7" fill="var(--tj-seal-dot2, currentColor)" />
-    </svg>
-
-    <button
-      type="button"
-      class="taiji__side taiji__side--light"
-      :aria-pressed="theme === 'light'"
-      aria-label="纸白"
-      title="纸白"
-      @click="pick('light')"
-    >
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    </span>
+    <span class="taiji__pole taiji__pole--yang" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none">
         <circle cx="12" cy="12" r="4.3" fill="currentColor" />
         <path
           d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"
@@ -53,144 +42,203 @@ function pick(next: 'dark' | 'light') {
           stroke-linecap="round"
         />
       </svg>
-    </button>
-  </div>
+    </span>
+
+    <!-- 太极盘：滑块 + 阴阳鱼。阴位转 0°，阳位转 180° -->
+    <span class="taiji__knob" aria-hidden="true">
+      <svg class="taiji__disc" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="11" class="disc__rim" />
+        <path d="M12 1a11 11 0 1 0 0 22 5.5 5.5 0 0 1 0-11 5.5 5.5 0 0 0 0-11Z" class="disc__fish" />
+        <circle cx="12" cy="6.5" r="1.8" class="disc__eye disc__eye--in" />
+        <circle cx="12" cy="17.5" r="1.8" class="disc__eye disc__eye--out" />
+      </svg>
+    </span>
+  </button>
 </template>
 
 <style scoped>
 .taiji {
   /* 上下文变量链：知识库 → 首页 → 后台 */
-  --tj-ink: var(--kb-ink, var(--card-ink, var(--adm-ink, #ebf0f5)));
-  --tj-dim: var(--kb-muted, var(--card-muted, var(--adm-ink-dim3, #67717f)));
   --tj-line: var(--kb-line, var(--card-line, var(--adm-line5, #232a35)));
-  --tj-track: var(--kb-panel, var(--glass-fill, var(--adm-surface, #0f1319)));
   --tj-accent: var(--kb-accent, var(--card-accent, var(--adm-accent, #ff4d2e)));
-  --tj-seal-dot: var(--tj-track);
-  /* 两半各自的「点亮色」，不随页面主题变：墨黑那半永远是深墨底 + 月白；纸白那半永远是暖纸底 + 朱砂 */
-  --tj-dark-bg: #0d1117;
-  --tj-dark-fg: #eef3fa;
-  --tj-light-bg: #fff6e4;
-  --tj-light-fg: #d4531f;
 
   position: relative;
-  display: inline-grid;
-  grid-template-columns: auto auto auto;
-  align-items: center;
-  gap: 2px;
+  display: inline-block;
   flex: none;
+  width: 62px;
   height: 32px;
-  padding: 3px 4px;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--tj-line);
-  background: var(--tj-track);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  cursor: pointer;
   vertical-align: middle;
+  -webkit-tap-highlight-color: transparent;
+  /* 阴位（暗系）：深墨轨道，一点冷光 */
+  background: linear-gradient(90deg, #0b0f15 0%, #131b28 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 0 14px -4px rgba(120, 150, 255, 0.35);
+  transition:
+    background 0.42s ease,
+    box-shadow 0.42s ease,
+    border-color 0.3s ease;
+}
+/* 阳位（亮系）：暖纸轨道，一圈日光 */
+.taiji[aria-checked='true'] {
+  background: linear-gradient(90deg, #ffe7c2 0%, #fff4e0 52%, #fffdf6 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.65),
+    0 0 16px -3px rgba(255, 170, 90, 0.62);
+}
+.taiji:focus-visible {
+  outline: 2px solid var(--tj-accent);
+  outline-offset: 2px;
 }
 
-.taiji__side {
-  position: relative;
+/* ---------- 两端：阴 / 阳 ---------- */
+.taiji__pole {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: opacity 0.35s ease, color 0.35s ease;
+}
+.taiji__pole svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.taiji__pole--yin {
+  left: 8px;
+  color: #dbe6ff;
+}
+.taiji__pole--yang {
+  right: 8px;
+  color: #b5541c;
+}
+/* 阴位时：阴被盘压住，露出右边的「阳」= 点一下去阳；阳位反过来 */
+.taiji[aria-checked='false'] .taiji__pole--yin {
+  opacity: 0;
+}
+.taiji[aria-checked='false'] .taiji__pole--yang {
+  opacity: 0.92;
+  animation: yang-breath 3.2s ease-in-out infinite;
+}
+.taiji[aria-checked='true'] .taiji__pole--yang {
+  opacity: 0;
+}
+.taiji[aria-checked='true'] .taiji__pole--yin {
+  opacity: 0.78;
+}
+@keyframes yang-breath {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* ---------- 太极盘（滑块） ---------- */
+.taiji__knob {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  transform: translate(0, -50%);
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--tj-dim);
-  cursor: pointer;
-  transition:
-    color 0.28s ease,
-    background-color 0.32s ease,
-    box-shadow 0.32s ease,
-    transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.taiji__side svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-@media (hover: hover) and (pointer: fine) {
-  .taiji__side:hover {
-    color: var(--tj-ink);
-  }
-  .taiji__side--dark:hover svg {
-    transform: rotate(-16deg);
-  }
-  .taiji__side--light:hover svg {
-    transform: rotate(35deg);
-  }
-}
-.taiji__side:active {
-  transform: scale(0.94);
-}
-.taiji__side:focus-visible {
-  outline: 2px solid var(--tj-accent);
-  outline-offset: 1px;
-}
-
-/* 点亮：墨黑那半 —— 深墨填满，月亮发白，外沿一圈冷光 */
-.taiji__side--dark[aria-pressed='true'] {
-  background: var(--tj-dark-bg);
-  color: var(--tj-dark-fg);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
-    0 0 0 1px rgba(0, 0, 0, 0.35),
-    0 0 16px -2px rgba(170, 190, 255, 0.45);
-}
-.taiji__side--dark[aria-pressed='true'] svg {
-  transform: rotate(0deg);
-  filter: drop-shadow(0 0 4px rgba(220, 232, 255, 0.75));
-}
-
-/* 点亮：纸白那半 —— 暖纸填满，太阳烧成朱砂，外沿一圈暖光 */
-.taiji__side--light[aria-pressed='true'] {
-  background: var(--tj-light-bg);
-  color: var(--tj-light-fg);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
-    0 0 0 1px rgba(214, 130, 60, 0.28),
-    0 0 18px -1px rgba(255, 170, 90, 0.62);
-}
-.taiji__side--light[aria-pressed='true'] svg {
-  transform: rotate(0deg);
-  filter: drop-shadow(0 0 4px rgba(255, 130, 60, 0.55));
-}
-@media (hover: hover) and (pointer: fine) {
-  .taiji__side--dark[aria-pressed='true']:hover,
-  .taiji__side--light[aria-pressed='true']:hover {
-    color: var(--tj-dark-fg);
-  }
-  .taiji__side--light[aria-pressed='true']:hover {
-    color: var(--tj-light-fg);
-  }
-  .taiji__side[aria-pressed='true']:hover svg {
-    transform: none;
-  }
-}
-
-/* 中间的太极印：转半圈，暗鱼亮面翻到另一边 */
-.taiji__seal {
-  width: 17px;
-  height: 17px;
-  flex: none;
-  color: var(--tj-accent);
-  opacity: 0.9;
-  transform: rotate(0deg);
-  transition: transform 0.62s cubic-bezier(0.3, 1.3, 0.35, 1), opacity 0.3s ease;
   pointer-events: none;
+  /* 阴位：墨色盘面，月白描边 */
+  background: radial-gradient(circle at 34% 28%, #1d2735 0%, #0b0f15 70%);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(190, 208, 255, 0.28);
+  transition:
+    transform 0.5s cubic-bezier(0.3, 1.22, 0.36, 1),
+    background 0.42s ease,
+    box-shadow 0.42s ease;
 }
-.taiji[data-on='light'] .taiji__seal {
+/* 阳位：盘滑到右端（阳位），转半圈，盘面换成暖纸底 */
+.taiji[aria-checked='true'] .taiji__knob {
+  transform: translate(30px, -50%);
+  background: radial-gradient(circle at 36% 30%, #fffdf6 0%, #ffe9c6 60%, #ffd9a0 100%);
+  box-shadow:
+    0 2px 8px rgba(160, 90, 20, 0.35),
+    0 0 12px rgba(255, 170, 90, 0.6),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.85);
+}
+
+.taiji__disc {
+  width: 21px;
+  height: 21px;
+  transform: rotate(0deg);
+  transition: transform 0.62s cubic-bezier(0.3, 1.25, 0.35, 1);
+}
+.taiji[aria-checked='true'] .taiji__disc {
   transform: rotate(180deg);
+}
+/* 阴位盘面：白鱼（阳）在墨底上，一眼是「阴中有阳」 */
+.disc__rim {
+  fill: none;
+  stroke: rgba(190, 208, 255, 0.5);
+  stroke-width: 1.3;
+}
+.disc__fish {
+  fill: #e9f0fb;
+}
+.disc__eye--in {
+  fill: #0b0f15;
+}
+.disc__eye--out {
+  fill: #e9f0fb;
+}
+/* 阳位盘面：朱砂鱼（阴）在纸底上 —— 阳中有阴 */
+.taiji[aria-checked='true'] .disc__rim {
+  stroke: rgba(180, 96, 36, 0.55);
+}
+.taiji[aria-checked='true'] .disc__fish {
+  fill: #c2410c;
+}
+.taiji[aria-checked='true'] .disc__eye--in {
+  fill: #fff6e4;
+}
+.taiji[aria-checked='true'] .disc__eye--out {
+  fill: #c2410c;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .taiji:hover {
+    border-color: color-mix(in oklab, var(--tj-accent) 55%, var(--tj-line));
+  }
+  .taiji[aria-checked='false']:hover .taiji__knob {
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.55),
+      inset 0 0 0 1px rgba(190, 208, 255, 0.42),
+      0 0 0 3px rgba(120, 150, 255, 0.16);
+  }
+  .taiji[aria-checked='true']:hover .taiji__knob {
+    box-shadow:
+      0 2px 8px rgba(160, 90, 20, 0.35),
+      0 0 14px rgba(255, 170, 90, 0.75),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.9),
+      0 0 0 3px rgba(255, 170, 90, 0.2);
+  }
+}
+.taiji:active .taiji__knob {
+  filter: brightness(1.05);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .taiji__side,
-  .taiji__side svg,
-  .taiji__seal {
+  .taiji,
+  .taiji__knob,
+  .taiji__disc,
+  .taiji__pole {
     transition: none;
+  }
+  .taiji[aria-checked='false'] .taiji__pole--yang {
+    animation: none;
   }
 }
 </style>

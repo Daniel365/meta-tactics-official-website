@@ -378,3 +378,29 @@ export function saveDigest(db: ReturnType<typeof useDb>, d: Digest) {
     JSON.stringify(d),
   )
 }
+
+/**
+ * 跑一次深研并落库：digest（首页「跨平台深研」读它）+ L30 条目（雷达列表里带 kind='digest'）。
+ * 后台「深研」接口（last30days.post.ts）和定时任务 digest 共用这一份。
+ */
+export async function syncDigest(db: ReturnType<typeof useDb>, topic: string): Promise<{ digest: Digest; data: any }> {
+  const raw = await runLast30days(topic, 'json')
+  const at = raw.indexOf('{')
+  if (at < 0) throw new Error('last30days 输出不是合法 JSON')
+  const data = JSON.parse(raw.slice(at))
+  const digest = shapeDigest(topic, data)
+  // 空简报不落库：上一次的首页简报不能被一次没聚出焦点的运行覆盖成空
+  if (digest.clusters.length) saveDigest(db, digest)
+  const l30: Trend[] = digest.clusters.map((c) => ({
+    kind: 'digest',
+    source: 'L30',
+    title: c.title,
+    summary: c.summary,
+    url: c.url,
+    score: c.score,
+    comments: c.comments,
+    published_at: digest.generated_at,
+  }))
+  if (l30.length) saveTrends(db, l30)
+  return { digest, data }
+}

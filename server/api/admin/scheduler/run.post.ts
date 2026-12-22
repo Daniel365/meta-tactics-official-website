@@ -6,6 +6,6 @@ export default defineEventHandler(async (event) => {
   requireAdmin(event)
   const body = await readBody<{ id?: string; opts?: Record<string, any> }>(event).catch(() => ({} as { id?: string }))
   const id = String(body?.id ?? '').trim()
-  if (!id) throw createError({ statusCode: 400, statusMessage: '缺 id：告诉调度器跑哪个任务' })
+  if (!id) throw createError({ statusCode: 400, message: '缺 id：告诉调度器跑哪个任务' })
   return runTaskNow(id, body?.opts)
 })

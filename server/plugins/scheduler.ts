@@ -5,8 +5,9 @@
  * 任务定义由 server/utils/tasks.ts 在被导入时注册，这里显式 import 一次，
  * 免得没人引用它就一个任务都不注册。
  */
-import './tasks'
+import { registerBuiltinTasks } from '../utils/tasks'
 
 export default defineNitroPlugin(() => {
+  registerBuiltinTasks()
   startScheduler()
 })

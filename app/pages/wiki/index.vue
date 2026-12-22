@@ -70,6 +70,9 @@ function startLabel(b: IndexBook) {
   return resumeOf(b) ? '继续读' : '开始读'
 }
 
+/* 明暗跟着首页那枚太极走：同一枚 cookie，书架和阅读页都能直接切 */
+const { theme, setTheme } = useSiteTheme()
+
 const qrOpen = ref(false)
 useHead({
   title: '知识库',
@@ -78,16 +81,19 @@ useHead({
 </script>
 
 <template>
-  <main id="top" class="kb">
+  <main id="top" class="kb" :data-theme="theme">
     <div class="kb__grain" aria-hidden="true"></div>
 
     <!-- 头部 -->
     <header class="kb-hero">
       <div class="kb-hero__bar">
         <NuxtLink to="/" class="kb-back">← 回到名片</NuxtLink>
-        <span class="kb-hero__count">
-          {{ books.length }} 个专题 · {{ totalChapters }} 章 · 约 {{ totalMinutes }} 分钟
-        </span>
+        <div class="kb-hero__tools">
+          <span class="kb-hero__count">
+            {{ books.length }} 个专题 · {{ totalChapters }} 章 · 约 {{ totalMinutes }} 分钟
+          </span>
+          <ThemeTaiji :theme="theme" @update:theme="setTheme" />
+        </div>
       </div>
 
       <h1 class="kb-hero__title">慢慢读，<br />读完就能动手。</h1>

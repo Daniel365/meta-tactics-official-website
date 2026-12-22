@@ -191,6 +191,9 @@ export function describeCron(expr: string): string {
     if (dow === '1-5') return `工作日 ${pad2(Number(h))}:${pad2(Number(mi))}`
     if (dow === '0,6' || dow === '6,0') return `周末 ${pad2(Number(h))}:${pad2(Number(mi))}`
   }
+  // 每 N 天 HH:mm（如 0 4 */3 * * → 每 3 天 04:00）
+  const domStep = /^\*\/(\d+)$/.exec(dom)
+  if (mon === '*' && dow === '*' && fixedHM && domStep) return `每 ${domStep[1]} 天 ${pad2(Number(h))}:${pad2(Number(mi))}`
   return `cron ${parts.join(' ')}`
 }
 
@@ -354,14 +357,14 @@ async function executeTask(def: TaskDef, opts?: Record<string, any>): Promise<Ta
 /** 手动立即运行（后台「运行」按钮 / 首页刷新按钮） */
 export async function runTaskNow(id: string, opts?: Record<string, any>): Promise<TaskRunResult> {
   const def = defs().get(id)
-  if (!def) throw createError({ statusCode: 404, statusMessage: `任务不存在：${id}` })
+  if (!def) throw createError({ statusCode: 404, message: `任务不存在：${id}` })
   return executeTask(def, opts)
 }
 
 /** 改开关 / 改 cron */
 export function updateTask(id: string, patch: { enabled?: boolean; cron?: string }): TaskView {
   const def = defs().get(id)
-  if (!def) throw createError({ statusCode: 404, statusMessage: `任务不存在：${id}` })
+  if (!def) throw createError({ statusCode: 404, message: `任务不存在：${id}` })
   const s = stateOf(def)
   if (patch.enabled !== undefined) {
     s.enabled = patch.enabled === true
@@ -371,7 +374,7 @@ export function updateTask(id: string, patch: { enabled?: boolean; cron?: string
   if (patch.cron !== undefined) {
     const expr = String(patch.cron).trim().replace(/\s+/g, ' ')
     const err = validateCron(expr)
-    if (err) throw createError({ statusCode: 400, statusMessage: err })
+    if (err) throw createError({ statusCode: 400, message: err })
     s.cron = expr
     s.next_run_at = s.enabled ? (nextCronDate(expr, new Date())?.toISOString() ?? null) : null
   }

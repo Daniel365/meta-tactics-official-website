@@ -87,7 +87,7 @@ export function createInitialAdmin(username: string, password: string): string {
   db.exec('BEGIN IMMEDIATE')
   try {
     const row = db.prepare('SELECT COUNT(*) AS n FROM admin_users').get() as { n: number }
-    if (row.n > 0) throw createError({ statusCode: 409, statusMessage: '管理员已初始化，初始化入口已锁定' })
+    if (row.n > 0) throw createError({ statusCode: 409, message: '管理员已初始化，初始化入口已锁定' })
     db.prepare('INSERT INTO admin_users(username, password_hash) VALUES(?, ?)').run(username, hashPassword(password))
     db.exec('COMMIT')
   } catch (e) {
@@ -165,7 +165,7 @@ export function isAdmin(event: H3Event): boolean {
 
 export function setAdminCookie(event: H3Event, username: string) {
   const value = signSession(username)
-  if (!value) throw createError({ statusCode: 500, statusMessage: '会话签发失败，请检查管理员配置' })
+  if (!value) throw createError({ statusCode: 500, message: '会话签发失败，请检查管理员配置' })
   setCookie(event, COOKIE, value, {
     httpOnly: true,
     sameSite: 'lax',
@@ -184,5 +184,5 @@ export function clearAdminCookie(event: H3Event) {
 }
 
 export function requireAdmin(event: H3Event) {
-  if (!isAdmin(event)) throw createError({ statusCode: 401, statusMessage: '未登录或登录已过期' })
+  if (!isAdmin(event)) throw createError({ statusCode: 401, message: '未登录或登录已过期' })
 }

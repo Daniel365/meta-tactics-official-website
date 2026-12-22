@@ -8,9 +8,9 @@ export type AdminModule = {
   sort: number
 }
 
-/** 统一的错误提取：后端 statusMessage 优先，否则给个兜底 */
+/** 统一的错误提取：后端 message 优先（h3 已不再建议把长文案塞进 statusMessage），再退回旧字段 */
 export function errText(e: any, fallback = '操作失败') {
-  const m = e?.data?.statusMessage || e?.statusMessage || e?.message
+  const m = e?.data?.message || e?.data?.statusMessage || e?.statusMessage || e?.message
   return typeof m === 'string' && m ? m : fallback
 }
 

@@ -85,6 +85,7 @@ html[data-theme='light'] body {
 }
 .kb-back:hover { color: var(--kb-accent); }
 .kb-hero__count { font: 500 11px/1 var(--font-mono); letter-spacing: 1.4px; color: var(--kb-muted); text-transform: uppercase; }
+.kb-hero__tools { display: flex; align-items: center; gap: 14px; min-width: 0; }
 
 .kb-hero__title {
   margin: clamp(40px, 7vw, 88px) 0 0;
@@ -217,6 +218,7 @@ main.kb > section.kb-shelf {
 }
 .rd-bar__btn:hover, .rd-bar__btn[aria-pressed='true'] { color: var(--kb-ink); background: var(--kb-panel); border-color: var(--kb-line); }
 .rd-bar__btn--toc { display: none; }
+.rd-bar__theme { flex: none; }
 
 .rd-grid {
   max-width: var(--rd-w); margin: 0 auto;

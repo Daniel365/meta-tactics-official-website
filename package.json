@@ -4,10 +4,10 @@
   "private": true,
   "scripts": {
     "build": "nuxt build",
-    "dev": "nuxt dev",
+    "dev": "NODE_OPTIONS=--disable-warning=ExperimentalWarning nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "start": "node .output/server/index.mjs",
+    "start": "node --disable-warning=ExperimentalWarning .output/server/index.mjs",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {

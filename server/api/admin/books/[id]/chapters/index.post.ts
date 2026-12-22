@@ -3,7 +3,7 @@ export default defineEventHandler(async (event) => {
   const bookId = intParam(event, 'id')
   const body = await readBody<Record<string, unknown>>(event)
   const db = useDb()
-  if (!db.prepare('SELECT id FROM books WHERE id = ?').get(bookId)) throw createError({ statusCode: 404, statusMessage: '专题不存在' })
+  if (!db.prepare('SELECT id FROM books WHERE id = ?').get(bookId)) throw createError({ statusCode: 404, message: '专题不存在' })
   const pos = (db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM chapters WHERE book_id = ?').get(bookId) as { n: number }).n
   const r = db
     .prepare('INSERT INTO chapters(book_id, position, title, md) VALUES(?, ?, ?, ?)')

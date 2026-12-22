@@ -260,21 +260,3 @@ export async function syncAihot(
   }
 }
 
-/**
- * 同步一份 AIHOT 快照（定时任务和后台「刷新 AIHOT」共用这一份逻辑）。
- * 两个端点任一挂掉都不抛错，只记在 errors 里；两边全空才算这次任务失败。
- */
-export async function syncAihot(db: ReturnType<typeof useDb>, opts: { window?: '24h' | '7d'; mode?: 'selected' | 'all' } = {}) {
-  const snap = await fetchAihot(opts)
-  const saved = snap.items.length > 0 || snap.hot.length > 0
-  if (saved) saveAihot(db, snap)
-  const bad = Object.keys(snap.errors)
-  const message = `${snap.hot.length} 热点 / ${snap.items.length} 精选${bad.length ? ` · 失败端点 ${bad.join(',')}` : ''}`
-  return {
-    snap,
-    message,
-    result: (bad.length === 2 && !saved
-      ? { status: 'error' as const, message: `两个端点都没拿到数据：${bad.join(',')}` }
-      : { message }) satisfies { status?: 'ok' | 'error', message: string },
-  }
-}

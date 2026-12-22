@@ -4,8 +4,8 @@
  */
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id') ?? ''
-  if (!id) throw createError({ statusCode: 400, statusMessage: '缺少 story id' })
+  if (!id) throw createError({ statusCode: 400, message: '缺少 story id' })
   const story = await fetchStory(id)
-  if (!story) throw createError({ statusCode: 404, statusMessage: '没有这条故事' })
+  if (!story) throw createError({ statusCode: 404, message: '没有这条故事' })
   return story
 })

@@ -16,7 +16,7 @@ const { data: books } = await useFetch<IndexBook[]>('/api/wiki/tree', { key: 'wi
 const book = computed(() => books.value.find((b) => b.slug === slug) ?? null)
 if (!book.value && !books.value.length) {
   // SSR 时 index 一定先到；空数组说明库是空的
-  throw createError({ statusCode: 404, statusMessage: '这个专题不存在', fatal: true })
+  throw createError({ statusCode: 404, message: '这个专题不存在', fatal: true })
 }
 
 type ChapterFull = { id: number; position: number; title: string; md: string; html: string; outline: { level: number; text: string; id: string }[] }
@@ -29,7 +29,7 @@ const { data: payload, pending, error } = await useFetch<{
   total: number
 }>(() => `/api/wiki/books/${encodeURIComponent(slug)}/${chapterId.value}`, { key: () => `chapter-${slug}-${chapterId.value}` })
 
-if (error.value) throw createError({ statusCode: 404, statusMessage: '章节不存在', fatal: true })
+if (error.value) throw createError({ statusCode: 404, message: '章节不存在', fatal: true })
 
 const idx = computed(() => payload.value?.index ?? 0)
 const total = computed(() => payload.value?.total ?? 0)
@@ -101,6 +101,9 @@ watch(chapterId, () => {
   tocOpen.value = false
 })
 
+/* 明暗跟着首页那枚太极走：同一枚 cookie，顶栏里也能直接切 */
+const { theme, setTheme } = useSiteTheme()
+
 const qrOpen = ref(false)
 
 useHead({
@@ -110,7 +113,7 @@ useHead({
 </script>
 
 <template>
-  <main id="top" class="rd" :class="{ 'is-focus': focus }">
+  <main id="top" class="rd" :class="{ 'is-focus': focus }" :data-theme="theme">
     <div class="rd__progress" :style="{ transform: `scaleX(${progress})` }" aria-hidden="true"></div>
 
     <!-- 顶栏 -->
@@ -119,6 +122,7 @@ useHead({
       <span class="rd-bar__book">{{ payload?.book.title }}</span>
       <span class="rd-bar__chapter">{{ idx + 1 }} / {{ total }}</span>
       <span class="rd-bar__spacer" />
+      <ThemeTaiji class="rd-bar__theme" :theme="theme" @update:theme="setTheme" />
       <button type="button" class="rd-bar__btn" :aria-pressed="focus" title="专注模式 (F)" @click="focus = !focus">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
         <span>专注</span>

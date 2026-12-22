@@ -10,6 +10,6 @@ export default defineEventHandler(async (event) => {
   const patch: { enabled?: boolean; cron?: string } = {}
   if (typeof body?.enabled === 'boolean') patch.enabled = body.enabled
   if (typeof body?.cron === 'string') patch.cron = body.cron
-  if (!Object.keys(patch).length) throw createError({ statusCode: 400, statusMessage: '要改点什么：enabled 或 cron' })
+  if (!Object.keys(patch).length) throw createError({ statusCode: 400, message: '要改点什么：enabled 或 cron' })
   return updateTask(id, patch)
 })

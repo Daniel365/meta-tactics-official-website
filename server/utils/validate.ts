@@ -3,13 +3,13 @@ export type Status = (typeof STATUSES)[number]
 
 export function str(v: unknown, field: string, { required = false, max = 4000 } = {}): string {
   if (v === undefined || v === null) {
-    if (required) throw createError({ statusCode: 400, statusMessage: `${field} 不能为空` })
+    if (required) throw createError({ statusCode: 400, message: `${field} 不能为空` })
     return ''
   }
-  if (typeof v !== 'string') throw createError({ statusCode: 400, statusMessage: `${field} 必须是文本` })
+  if (typeof v !== 'string') throw createError({ statusCode: 400, message: `${field} 必须是文本` })
   const s = v.trim()
-  if (required && !s) throw createError({ statusCode: 400, statusMessage: `${field} 不能为空` })
-  if (s.length > max) throw createError({ statusCode: 400, statusMessage: `${field} 不能超过 ${max} 字` })
+  if (required && !s) throw createError({ statusCode: 400, message: `${field} 不能为空` })
+  if (s.length > max) throw createError({ statusCode: 400, message: `${field} 不能超过 ${max} 字` })
   return s
 }
 
@@ -29,6 +29,6 @@ export function status(v: unknown, fallback: Status = 'soon'): Status {
 
 export function intParam(event: any, name: string): number {
   const n = Number(getRouterParam(event, name))
-  if (!Number.isInteger(n) || n <= 0) throw createError({ statusCode: 400, statusMessage: `${name} 无效` })
+  if (!Number.isInteger(n) || n <= 0) throw createError({ statusCode: 400, message: `${name} 无效` })
   return n
 }

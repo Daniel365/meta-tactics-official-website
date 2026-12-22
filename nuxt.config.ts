@@ -16,10 +16,22 @@ export default defineNuxtConfig({
   },
   components: [
     { path: '~/components', pathPrefix: false, ignore: ['ui/**'] },
-    { path: '~/components/ui', pathPrefix: true, prefix: 'UI' },
+    // 每个 ui 目录里的 index.ts 只是给 TS 显式 import 用的桶文件（export { default as Button } …），
+    // 不 ignore 的话 Nuxt 会把 index.ts 和同名的 Xxx.vue 同时扫成 UIButton / UITabs… 报 18 条 NUXT_B3011 重名警告。
+    { path: '~/components/ui', pathPrefix: true, prefix: 'UI', ignore: ['**/index.ts'] },
   ],
   vite: {
-    plugins: [tailwindcss()],
+    plugins: [
+      tailwindcss(),
+      // Nuxt 4.7 给 Vite 8 传的还是已废弃的 css.devSourcemap（Vite 8 改用 dev.sourcemap.css），
+      // 每次启动刷 3 条 deprecation 警告。这里在 Vite 解析配置前把旧字段摘掉，行为保持默认。
+      {
+        name: 'meta-tactics:drop-legacy-css-devsourcemap',
+        config(config: { css?: Record<string, unknown> }) {
+          if (config.css && 'devSourcemap' in config.css) delete config.css.devSourcemap
+        },
+      },
+    ],
   },
   css: [
     'vue-sonner/style.css',

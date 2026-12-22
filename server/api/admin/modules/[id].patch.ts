@@ -3,7 +3,7 @@ export default defineEventHandler(async (event) => {
   const id = intParam(event, 'id')
   const body = await readBody<Record<string, unknown>>(event)
   const db = useDb()
-  if (!db.prepare('SELECT id FROM modules WHERE id = ?').get(id)) throw createError({ statusCode: 404, statusMessage: '入口不存在' })
+  if (!db.prepare('SELECT id FROM modules WHERE id = ?').get(id)) throw createError({ statusCode: 404, message: '入口不存在' })
   const sets: string[] = []
   const vals: unknown[] = []
   if ('title' in (body ?? {})) { sets.push('title = ?'); vals.push(str(body.title, '标题', { required: true, max: 40 })) }
@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
   if ('key' in (body ?? {})) {
     const key = slugify(str(body.key, '标识', { max: 40 }))
     const clash = db.prepare('SELECT id FROM modules WHERE key = ? AND id <> ?').get(key, id)
-    if (clash) throw createError({ statusCode: 409, statusMessage: `标识 ${key} 已被占用` })
+    if (clash) throw createError({ statusCode: 409, message: `标识 ${key} 已被占用` })
     sets.push('key = ?'); vals.push(key)
   }
   if (typeof body?.sort === 'number' && Number.isFinite(body.sort)) { sets.push('sort = ?'); vals.push(body.sort) }

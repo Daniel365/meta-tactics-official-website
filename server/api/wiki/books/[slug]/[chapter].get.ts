@@ -2,9 +2,9 @@ export default defineEventHandler(async (event) => {
   const slug = getRouterParam(event, 'slug') as string
   const chapterId = Number(getRouterParam(event, 'chapter'))
   const book = getBookBySlug(slug)
-  if (!book) throw createError({ statusCode: 404, statusMessage: '知识库不存在' })
+  if (!book) throw createError({ statusCode: 404, message: '知识库不存在' })
   const chapter = getChapter(book.id, chapterId)
-  if (!chapter) throw createError({ statusCode: 404, statusMessage: '章节不存在' })
+  if (!chapter) throw createError({ statusCode: 404, message: '章节不存在' })
   const { marked, Renderer } = await import('marked')
   const outline = mdOutline(chapter.md)
   // 给 h1–h3 挂上 id，右侧大纲才能锚点跳转（顺序与 mdOutline 一致）

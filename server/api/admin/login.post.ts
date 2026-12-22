@@ -21,10 +21,10 @@ export default defineEventHandler(async (event) => {
   if (!isInitialized() && !checkToken(tokenInput)) {
     throw createError({
       statusCode: 409,
-      statusMessage: isLocalRequest(event)
+      message: isLocalRequest(event)
         ? '管理员尚未初始化，请先完成本机初始化'
         : '管理员尚未初始化，请在服务器本机打开 /admin/setup 完成初始化',
     })
   }
-  throw createError({ statusCode: 401, statusMessage: '账号或密码不正确' })
+  throw createError({ statusCode: 401, message: '账号或密码不正确' })
 })

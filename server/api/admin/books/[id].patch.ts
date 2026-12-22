@@ -4,7 +4,7 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<Record<string, unknown>>(event)
   const db = useDb()
   const cur = db.prepare('SELECT id FROM books WHERE id = ?').get(id)
-  if (!cur) throw createError({ statusCode: 404, statusMessage: '知识库不存在' })
+  if (!cur) throw createError({ statusCode: 404, message: '知识库不存在' })
   const sets: string[] = []
   const vals: any[] = []
   for (const [k, col] of [

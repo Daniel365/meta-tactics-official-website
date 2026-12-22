@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { BookOpen, ExternalLink, IdCard, LayoutGrid, LogOut, Menu, Moon, Radar, Sun, X } from 'lucide-vue-next'
+import { BookOpen, CalendarClock, ExternalLink, IdCard, LayoutGrid, LogOut, Menu, Radar, X } from 'lucide-vue-next'
 import { Toaster } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
-import { toast } from 'vue-sonner'
 
 const route = useRoute()
 const mobileOpen = ref(false)
@@ -12,16 +11,17 @@ const nav = [
   { to: '/admin/profile', label: '个人名片', hint: '首页', icon: IdCard },
   { to: '/admin/modules', label: '首页入口', hint: 'CRUD', icon: LayoutGrid },
   { to: '/admin/wiki', label: '知识库', hint: '专题 / 章节', icon: BookOpen },
-  { to: '/admin/trends', label: '内容源', hint: 'AIHOT · 雷达', icon: Radar },
+  { to: '/admin/trends', label: '内容来源', hint: 'AIHOT · 雷达', icon: Radar },
+  { to: '/admin/tasks', label: '定时任务', hint: '调度中心', icon: CalendarClock },
 ]
 
 const isActive = (to: string) => route.path === to || route.path.startsWith(`${to}/`)
 
 /* 后台自己的主题：只影响 /admin，存 cookie 让 SSR 首屏就不闪。首页主题由访客在首页自己切。 */
 const admThemeCookie = useCookie<'dark' | 'light'>('adm_theme', { default: () => 'dark', sameSite: 'lax' })
+/* 点哪边亮哪边，不发提示、不打断操作 */
 function setAdmTheme(t: 'dark' | 'light') {
   admThemeCookie.value = t
-  toast.success(t === 'light' ? '后台已切到纸白' : '后台已切回墨黑')
 }
 
 watch(() => route.fullPath, () => (mobileOpen.value = false))
@@ -94,15 +94,8 @@ async function logout() {
           <span class="adm-topbar__sep">/</span>
           <strong>{{ nav.find((n) => isActive(n.to))?.label ?? '后台' }}</strong>
         </div>
-        <!-- 后台自己的明暗 -->
-        <div class="adm-topbar__seg" role="group" aria-label="后台主题">
-          <button type="button" :aria-pressed="admThemeCookie === 'dark'" title="后台：墨黑" @click="setAdmTheme('dark')">
-            <Moon class="size-3.5" />
-          </button>
-          <button type="button" :aria-pressed="admThemeCookie === 'light'" title="后台：纸白" @click="setAdmTheme('light')">
-            <Sun class="size-3.5" />
-          </button>
-        </div>
+        <!-- 后台自己的明暗：和首页同一枚太极开关，点哪边亮哪边 -->
+        <ThemeTaiji class="adm-topbar__theme" :theme="admThemeCookie" @update:theme="setAdmTheme" />
         <Button as="a" href="/" target="_blank" variant="ghost" size="sm" class="adm-topbar__out">
           前台
           <ExternalLink />
@@ -360,21 +353,7 @@ async function logout() {
 .adm-topbar__sep {
   color: var(--adm-ink-dim6, #3b4451);
 }
-.adm-topbar__seg {
-  margin-left: auto;
-  display: inline-flex; align-items: center; gap: 2px;
-  padding: 2px; border-radius: 9px; border: 1px solid var(--adm-line5, #232a35);
-  background: var(--adm-surface, #0d1015);
-}
-.adm-topbar__seg button {
-  display: grid; place-items: center; width: 28px; height: 24px; border-radius: 6px;
-  color: var(--adm-ink-dim3, #67717f);
-  transition: background .16s ease, color .16s ease;
-}
-.adm-topbar__seg button:hover { color: var(--adm-ink, #ebf0f5); }
-.adm-topbar__seg button[aria-pressed='true'] {
-  background: var(--adm-accent, #ff4d2e); color: #fff;
-}
+.adm-topbar__theme { margin-left: auto; }
 .adm-topbar__out { }
 .adm-content {
   flex: 1;
