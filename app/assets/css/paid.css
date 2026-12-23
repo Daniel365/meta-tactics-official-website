@@ -1,0 +1,188 @@
+/**
+ * 付费专题阅读页（/paid/*、/courses/*）。
+ * 令牌全部复用 library.css 的 --kb-*，明暗跟着 <html data-theme> 走，不另起一套色板。
+ * 只写付费墙 / 目录 / 媒体 / 已购这几块 library.css 里没有的东西。
+ */
+
+/* ---------- 头部 ---------- */
+/* 全局导航是 sticky 的，不顶开会被压在下面（截图里首屏被压的根因） */
+.pd-hero { padding-top: calc(var(--nav) + clamp(20px, 3vw, 34px)); }
+.pd-hero__actions { display: flex; align-items: center; gap: 10px; }
+.pd-link {
+  font: 500 12.5px/1 "Noto Sans SC", sans-serif; color: var(--kb-muted);
+  text-decoration: none; padding: 7px 12px; border-radius: 999px;
+  border: 1px solid var(--kb-line); background: transparent; cursor: pointer;
+  transition: color .18s, border-color .18s;
+}
+.pd-link:hover { color: var(--kb-ink); border-color: var(--kb-line-strong); }
+.pd-theme {
+  width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center;
+  border: 1px solid var(--kb-line); background: transparent; color: var(--kb-muted);
+  cursor: pointer; font-size: 14px; transition: color .18s, border-color .18s;
+}
+.pd-theme:hover { color: var(--kb-ink); border-color: var(--kb-line-strong); }
+
+.pd-kicker {
+  font: 500 10.5px/1 var(--font-mono); letter-spacing: 2px; text-transform: uppercase;
+  color: var(--kb-accent); margin: 34px 0 14px;
+}
+.pd-title {
+  font: 700 clamp(30px, 4.4vw, 48px)/1.15 "Noto Serif SC", serif;
+  color: var(--kb-ink); margin: 0 0 10px; letter-spacing: -.01em;
+}
+.pd-sub { font: 400 16px/1.6 "Noto Sans SC", sans-serif; color: var(--kb-muted); margin: 0 0 20px; max-width: 42em; }
+.pd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; list-style: none; padding: 0; margin: 0 0 18px; }
+.pd-meta li { font: 500 12.5px/1 var(--font-mono); color: var(--kb-muted); letter-spacing: .3px; }
+.pd-summary { font: 400 15px/1.75 "Noto Sans SC", sans-serif; color: var(--kb-muted); margin: 0; max-width: 46em; }
+
+.pd-tag {
+  display: inline-block; padding: 5px 11px; border-radius: 999px;
+  font: 600 11.5px/1 "Noto Sans SC", sans-serif;
+}
+.pd-tag.is-paid { color: var(--kb-accent-ink); background: var(--kb-accent); }
+.pd-tag.is-free { color: var(--kb-muted); background: var(--kb-panel-2); border: 1px solid var(--kb-line); }
+
+/* ---------- 两栏：目录 + 正文 ---------- */
+.pd-grid {
+  max-width: 1180px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px) 0;
+  display: grid; grid-template-columns: minmax(0, 268px) minmax(0, 1fr); gap: clamp(28px, 4vw, 64px);
+  align-items: start;
+}
+
+.pd-toc {
+  position: sticky; top: calc(var(--nav) + 24px);
+  max-height: calc(100vh - var(--nav) - 48px); overflow: auto;
+  padding-bottom: 24px;
+  scrollbar-width: thin; scrollbar-color: var(--kb-line) transparent;
+}
+.pd-toc::-webkit-scrollbar { width: 5px; }
+.pd-toc::-webkit-scrollbar-track { background: transparent; }
+.pd-toc::-webkit-scrollbar-thumb { background: var(--kb-line); border-radius: 3px; }
+.pd-toc:hover::-webkit-scrollbar-thumb { background: var(--kb-line-strong); }
+.pd-toc__kicker {
+  font: 500 10.5px/1 var(--font-mono); letter-spacing: 1.6px; text-transform: uppercase;
+  color: var(--kb-muted); margin: 0 0 14px;
+}
+.pd-toc__list { list-style: none; margin: 0; padding: 0; }
+.pd-toc__item {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 6px;
+  padding: 9px 10px; margin: 0 -10px 2px; border-radius: 9px;
+  text-decoration: none; transition: background .16s;
+}
+.pd-toc__item:hover { background: var(--kb-panel-2); }
+.pd-toc__item.is-active { background: var(--kb-accent-soft); }
+.pd-toc__no { font: 500 11px/1.5 var(--font-mono); color: var(--kb-muted); padding-top: 2px; }
+.pd-toc__item.is-active .pd-toc__no { color: var(--kb-accent); }
+.pd-toc__body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pd-toc__title {
+  font: 500 13.5px/1.45 "Noto Sans SC", sans-serif; color: var(--kb-ink);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.pd-toc__sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pd-toc__dur { font: 500 10.5px/1 var(--font-mono); color: var(--kb-muted); }
+/* 整部合集全付费时不逐章重复标记，只在目录头提示一次 */
+.pd-toc__allpaid {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: 600 10.5px/1 "Noto Sans SC", sans-serif; color: var(--kb-accent);
+  background: var(--kb-accent-soft); padding: 4px 8px; border-radius: 999px;
+  margin-left: 8px; vertical-align: 2px;
+}
+.pd-toc__kicker { display: flex; align-items: center; }
+
+.pd-badge {
+  font: 600 9.5px/1 "Noto Sans SC", sans-serif; letter-spacing: .4px;
+  padding: 3px 6px; border-radius: 4px; color: var(--kb-muted);
+  background: var(--kb-panel-2); border: 1px solid var(--kb-line);
+}
+.pd-badge--paid { color: var(--kb-accent); background: var(--kb-accent-soft); border-color: transparent; }
+
+/* ---------- 正文列 ---------- */
+.pd-read { min-width: 0; max-width: 38em; padding-bottom: 100px; }
+.pd-read__head { margin: 4px 0 26px; }
+.pd-read__kicker { font: 500 10.5px/1 var(--font-mono); letter-spacing: 1.4px; color: var(--kb-muted); margin: 0 0 12px; text-transform: uppercase; }
+.pd-read__title { font: 700 clamp(24px, 2.8vw, 33px)/1.28 "Noto Serif SC", serif; color: var(--kb-ink); margin: 0; }
+
+.pd-md { font: 400 16.5px/1.95 "Noto Serif SC", serif; color: var(--kb-ink); }
+.pd-md--preview {
+  -webkit-mask-image: linear-gradient(#000 82%, transparent 100%);
+  mask-image: linear-gradient(#000 82%, transparent 100%);
+}
+.pd-empty { font: 400 14px/1.7 "Noto Sans SC", sans-serif; color: var(--kb-muted); }
+
+/* ---------- 媒体 ---------- */
+.pd-media { margin: 0 0 28px; }
+.pd-media__el {
+  width: 100%; border-radius: 14px; border: 1px solid var(--kb-line);
+  background: var(--kb-pre-bg); display: block;
+}
+.pd-media__el--audio { padding: 14px; height: 62px; }
+.pd-lock {
+  display: grid; place-items: center; gap: 8px; padding: 52px 20px;
+  border: 1px dashed var(--kb-line-strong); border-radius: 14px; background: var(--kb-panel-2);
+}
+.pd-lock__icon { font: 400 30px/1 var(--font-mono); color: var(--kb-muted); margin: 0; }
+.pd-lock__text { font: 500 12.5px/1.5 "Noto Sans SC", sans-serif; color: var(--kb-muted); margin: 0; }
+
+/* ---------- 付费墙 ---------- */
+.pd-wall { margin: 30px 0 8px; }
+.pd-wall__box {
+  border: 1px solid var(--kb-line-strong); border-radius: 18px; background: var(--kb-panel);
+  padding: clamp(22px, 3vw, 34px); box-shadow: var(--kb-shadow);
+}
+.pd-wall__box--solo { max-width: 460px; }
+.pd-wall__kicker { font: 500 10.5px/1 var(--font-mono); letter-spacing: 2px; color: var(--kb-accent); margin: 0 0 12px; }
+.pd-wall__title { font: 700 21px/1.35 "Noto Serif SC", serif; color: var(--kb-ink); margin: 0 0 10px; }
+.pd-wall__text { font: 400 14px/1.7 "Noto Sans SC", sans-serif; color: var(--kb-muted); margin: 0 0 18px; }
+.pd-wall__opts { list-style: none; padding: 0; margin: 0 0 22px; display: grid; gap: 8px; }
+.pd-wall__opt {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border-radius: 10px; background: var(--kb-panel-2); border: 1px solid var(--kb-line);
+  font: 400 13.5px/1.4 "Noto Sans SC", sans-serif; color: var(--kb-muted);
+}
+.pd-wall__opt strong { font: 700 17px/1 var(--font-mono); color: var(--kb-ink); }
+.pd-wall__note { font: 400 12px/1.6 "Noto Sans SC", sans-serif; color: var(--kb-muted); margin: 14px 0 0; opacity: .85; }
+
+/* ---------- 登录 ---------- */
+.pd-login__label { display: block; font: 500 11.5px/1 var(--font-mono); letter-spacing: 1px; color: var(--kb-muted); margin-bottom: 8px; text-transform: uppercase; }
+.pd-login__row { display: flex; gap: 8px; }
+.pd-login__input {
+  flex: 1; min-width: 0; padding: 11px 13px; border-radius: 9px;
+  border: 1px solid var(--kb-line-strong); background: var(--kb-bg); color: var(--kb-ink);
+  font: 400 14px/1.4 "Noto Sans SC", sans-serif; outline: none; transition: border-color .16s;
+}
+.pd-login__input:focus { border-color: var(--kb-accent); }
+.pd-login__input::placeholder { color: var(--kb-muted); opacity: .7; }
+.pd-login__btn {
+  padding: 11px 20px; border-radius: 9px; border: 0; cursor: pointer;
+  background: var(--kb-accent); color: var(--kb-accent-ink);
+  font: 600 13.5px/1 "Noto Sans SC", sans-serif; transition: opacity .16s;
+}
+.pd-login__btn:hover:not(:disabled) { opacity: .88; }
+.pd-login__btn:disabled { opacity: .55; cursor: default; }
+.pd-login__msg { font: 500 12.5px/1.5 "Noto Sans SC", sans-serif; margin: 10px 0 0; }
+.pd-login__msg.is-ok { color: var(--kb-accent); }
+.pd-login__msg.is-err { color: #e0483c; }
+
+/* ---------- 我的已购 ---------- */
+.pd-mine { max-width: 780px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px) 120px; }
+.pd-mine__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.pd-mine__item {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 16px 18px; border-radius: 12px; background: var(--kb-panel); border: 1px solid var(--kb-line);
+  transition: border-color .16s;
+}
+.pd-mine__item:hover { border-color: var(--kb-line-strong); }
+.pd-mine__kind { font: 500 10px/1 var(--font-mono); letter-spacing: 1.2px; color: var(--kb-accent); margin: 0 0 7px; text-transform: uppercase; }
+.pd-mine__title { font: 600 15px/1.4 "Noto Sans SC", sans-serif; color: var(--kb-ink); text-decoration: none; }
+.pd-mine__title:hover { color: var(--kb-accent); }
+.pd-mine__meta { font: 500 11.5px/1 var(--font-mono); color: var(--kb-muted); margin: 0; white-space: nowrap; }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 860px) {
+  .pd-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .pd-toc {
+    position: static; max-height: none; overflow: visible;
+    border-bottom: 1px solid var(--kb-line); padding-bottom: 22px; margin-bottom: 22px;
+  }
+  .pd-read { max-width: none; }
+}

@@ -1,0 +1,287 @@
+<script setup lang="ts">
+/**
+ * 付费专题阅读页：合集 TOC + 单章阅读 + 付费墙。
+ *
+ * 三个入口最终都落到这里：
+ *   /paid/:slug               → 合集目录页
+ *   /paid/:slug/:chapterSlug  → 直接读某一章
+ *   /courses/:slug            → 课程（章节即课时，走同一个 reader，只是头部文案不同）
+ *
+ * 付费判定全部由服务端做：/api/posts/:slug 未解锁时 body 为空、只给 preview，
+ * /api/paid/:slug 校验 entitlement 才下发全文。前端只负责把这两种状态画出来。
+ */
+const route = useRoute()
+const slug = route.params.slug as string
+const chapterSlug = route.params.chapter as string | undefined
+
+type TocItem = {
+  id: number; slug: string; title: string; type: string; chapter_no: number | null
+  duration: number; chars: number; effectiveAccess: 'free' | 'paid'; access: string
+}
+type CollectionDetail = {
+  id: number; slug: string; title: string; subtitle: string; summary: string
+  board: string; access: string; price: number; cover: string
+  posts: TocItem[]; postCount: number; minutes: number; duration: number
+}
+
+const { data: coll, error: collErr } = await useFetch<CollectionDetail>(
+  () => `/api/collections/${encodeURIComponent(slug)}`,
+  { key: () => `collection-${slug}` },
+)
+if (collErr.value || !coll.value) throw createError({ statusCode: 404, message: '这个专题不存在', fatal: true })
+
+const toc = computed(() => coll.value?.posts ?? [])
+/* 整部都付费时，逐章挂「付费」徽标是噪音 —— 目录头统一提示一次就够了 */
+const allPaid = computed(() => toc.value.length > 0 && toc.value.every((c) => c.effectiveAccess === 'paid'))
+const isCourse = computed(() => route.path.startsWith('/courses'))
+
+/* 没指定章节就读第一章 */
+const current = computed<TocItem | null>(() => {
+  if (!chapterSlug) return toc.value[0] ?? null
+  return toc.value.find((c) => c.slug === chapterSlug) ?? null
+})
+if (chapterSlug && !current.value) throw createError({ statusCode: 404, message: '章节不存在', fatal: true })
+
+/* 章节详情：免费给全文；付费未解锁只给 preview + paywall */
+type PostDetail = {
+  slug: string; title: string; summary: string; type: string
+  body: string; mediaUrl: string; preview: string
+  unlocked: boolean; effectiveAccess: 'free' | 'paid'; paidSource: 'post' | 'collection' | null
+  price: number; duration: number; previewSeconds: number
+  chapterNo: number | null
+  paywall: null | { postPrice: number; collection: null | { slug: string; title: string; price: number }; hint: string }
+}
+const { data: post, error: postErr, refresh: refreshPost } = await useFetch<PostDetail>(
+  () => `/api/posts/${encodeURIComponent(current.value!.slug)}`,
+  { key: () => `post-${current.value?.slug}`, immediate: !!current.value, watch: [current] },
+)
+if (postErr.value && current.value) throw createError({ statusCode: 404, message: '文章不存在', fatal: true })
+
+/* 解锁后的全文：只在服务端放行后才拉，避免未购用户请求到完整内容 */
+const { data: paidFull, refresh: refreshPaid } = await useFetch<{
+  body: string; mediaUrl: string; duration: number
+}>(() => `/api/paid/${encodeURIComponent(current.value!.slug)}`, {
+  key: () => `paid-${current.value?.slug}`,
+  immediate: false,
+  server: false,
+})
+
+const bodyHtml = ref('')
+const previewHtml = ref('')
+const unlocked = computed(() => !!post.value?.unlocked || !!paidFull.value)
+
+/* 服务端已给全文（免费或已解锁）→ 直接渲染；否则等 /api/paid 的结果 */
+async function renderBody() {
+  const md = post.value?.unlocked ? post.value.body : paidFull.value?.body
+  if (!md) { bodyHtml.value = ''; return }
+  const { marked } = await import('marked')
+  bodyHtml.value = await marked.parse(md, { gfm: true, breaks: true })
+}
+
+/* 试看片段同样是 markdown，单独渲染，别和全文混用一个 ref */
+async function renderPreview() {
+  const md = post.value?.preview
+  if (!md) { previewHtml.value = ''; return }
+  const { marked } = await import('marked')
+  previewHtml.value = await marked.parse(md, { gfm: true, breaks: true })
+}
+
+/*
+ * SSR 首次渲染必须等到 markdown 解析完，否则服务端吐出的 HTML 里这两个块是空的
+ * （客户端水合后会补上，但首屏与爬虫看到的是空付费墙）。
+ * 所以：setup 里 await 一次；之后翻章 / 解锁用 watch 兜底。
+ */
+await Promise.all([renderBody(), renderPreview()])
+watch([post, paidFull], async () => { await Promise.all([renderBody(), renderPreview()]) })
+
+/* 登录凭证回来后重新取一次详情，让付费墙即时消失 */
+async function onUnlocked() {
+  await Promise.all([refreshPost(), refreshPaid()])
+  await Promise.all([renderBody(), renderPreview()])
+}
+
+/* 翻章 */
+const idx = computed(() => (current.value ? toc.value.findIndex((c) => c.id === current.value!.id) : -1))
+const prev = computed(() => (idx.value > 0 ? toc.value[idx.value - 1] : null))
+const next = computed(() => (idx.value >= 0 && idx.value < toc.value.length - 1 ? toc.value[idx.value + 1] : null))
+
+function chapterHref(c: TocItem) {
+  return isCourse.value ? `/courses/${slug}/${c.slug}` : `/paid/${slug}/${c.slug}`
+}
+function go(c?: TocItem | null) {
+  if (c) navigateTo(chapterHref(c))
+}
+
+/* 键盘翻章，与免费阅读页一致 */
+function onKey(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null
+  if (t && /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.key === 'ArrowLeft') go(prev.value)
+  else if (e.key === 'ArrowRight') go(next.value)
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+
+const { theme, setTheme } = useSiteTheme()
+
+function fmtDuration(s: number) {
+  if (!s) return ''
+  const m = Math.floor(s / 60)
+  return m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m} 分钟`
+}
+function yuan(cents: number) {
+  return `¥${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
+}
+
+useHead({
+  title: () => (current.value ? `${current.value.title} · ${coll.value?.title}` : (coll.value?.title ?? '专题')),
+  meta: [{ name: 'description', content: coll.value?.summary ?? '' }],
+})
+</script>
+
+<template>
+  <main id="top" class="kb pd" :data-theme="theme">
+    <div class="kb__grain" aria-hidden="true"></div>
+
+    <header class="kb-hero pd-hero">
+      <div class="kb-hero__bar">
+        <NuxtLink to="/" class="kb-back">← 回到名片</NuxtLink>
+        <div class="pd-hero__actions">
+          <NuxtLink to="/paid/mine" class="pd-link">我的已购</NuxtLink>
+          <button type="button" class="pd-theme" :aria-label="theme === 'dark' ? '切到浅色' : '切到深色'" @click="setTheme(theme === 'dark' ? 'light' : 'dark')">
+            {{ theme === 'dark' ? '☾' : '☀' }}
+          </button>
+        </div>
+      </div>
+
+      <p class="pd-kicker">{{ isCourse ? '课程' : coll?.board === 'knowledge' ? '知识库' : '专题' }}</p>
+      <h1 class="pd-title">{{ coll?.title }}</h1>
+      <p v-if="coll?.subtitle" class="pd-sub">{{ coll.subtitle }}</p>
+
+      <ul class="pd-meta">
+        <li>{{ coll?.postCount }} {{ isCourse ? '课时' : '章' }}</li>
+        <li>约 {{ coll?.minutes }} 分钟</li>
+        <li v-if="coll?.duration">{{ fmtDuration(coll.duration) }}</li>
+        <li>
+          <span class="pd-tag" :class="coll?.access === 'paid' ? 'is-paid' : 'is-free'">
+            {{ coll?.access === 'paid' ? `付费 ${yuan(coll.price)}` : '免费' }}
+          </span>
+        </li>
+      </ul>
+      <p v-if="coll?.summary" class="pd-summary">{{ coll.summary }}</p>
+    </header>
+
+    <div class="pd-grid">
+      <!-- 左：目录 -->
+      <nav class="pd-toc" aria-label="目录">
+        <p class="pd-toc__kicker">
+          {{ isCourse ? '课时' : '目录' }}
+          <span v-if="allPaid" class="pd-toc__allpaid">全部需付费解锁</span>
+        </p>
+        <ol class="pd-toc__list">
+          <li v-for="(c, i) in toc" :key="c.id">
+            <NuxtLink
+              :to="chapterHref(c)"
+              class="pd-toc__item"
+              :class="{ 'is-active': c.id === current?.id }"
+            >
+              <span class="pd-toc__no">{{ String(i + 1).padStart(2, '0') }}</span>
+              <span class="pd-toc__body">
+                <span class="pd-toc__title">{{ c.title }}</span>
+                <span class="pd-toc__sub">
+                  <span v-if="c.type !== 'article'" class="pd-badge">{{ c.type === 'video' ? '视频' : '音频' }}</span>
+                  <span v-if="c.effectiveAccess === 'paid' && !allPaid" class="pd-badge pd-badge--paid">付费</span>
+                  <span v-if="c.duration" class="pd-toc__dur">{{ fmtDuration(c.duration) }}</span>
+                </span>
+              </span>
+            </NuxtLink>
+          </li>
+        </ol>
+      </nav>
+
+      <!-- 右：正文 -->
+      <article v-if="current" class="pd-read">
+        <div class="pd-read__head">
+          <p class="pd-read__kicker">
+            第 {{ (idx + 1) }} 篇 / 共 {{ toc.length }}
+          </p>
+          <h2 class="pd-read__title">{{ current.title }}</h2>
+        </div>
+
+        <!-- 视频 / 音频：解锁后才给源 -->
+        <div v-if="current.type !== 'article'" class="pd-media">
+          <video
+            v-if="current.type === 'video' && (post?.mediaUrl || paidFull?.mediaUrl)"
+            :src="post?.mediaUrl || paidFull?.mediaUrl"
+            controls
+            preload="metadata"
+            class="pd-media__el"
+          ></video>
+          <audio
+            v-else-if="current.type === 'audio' && (post?.mediaUrl || paidFull?.mediaUrl)"
+            :src="post?.mediaUrl || paidFull?.mediaUrl"
+            controls
+            preload="metadata"
+            class="pd-media__el pd-media__el--audio"
+          ></audio>
+
+          <!-- 未解锁：播放器锁定态 -->
+          <div v-else class="pd-lock">
+            <p class="pd-lock__icon">▷</p>
+            <p class="pd-lock__text">
+              {{ post?.previewSeconds ? `可试看前 ${fmtDuration(post.previewSeconds)}` : '解锁后播放' }}
+            </p>
+          </div>
+        </div>
+
+        <!-- 已解锁 / 免费：正文 -->
+        <template v-if="unlocked">
+          <div v-if="bodyHtml" class="rd-md pd-md" v-html="bodyHtml"></div>
+          <p v-else-if="current.type === 'article'" class="pd-empty">这一篇还没有正文。</p>
+        </template>
+
+        <!-- 付费墙 -->
+        <template v-else>
+          <div v-if="post?.preview" class="rd-md pd-md pd-md--preview" v-html="previewHtml"></div>
+          <div class="pd-wall">
+            <div class="pd-wall__box">
+              <p class="pd-wall__kicker">PAYWALL</p>
+              <h3 class="pd-wall__title">解锁「{{ coll?.title }}」</h3>
+              <p class="pd-wall__text">{{ post?.paywall?.hint }}</p>
+
+              <ul v-if="post?.paywall" class="pd-wall__opts">
+                <li v-if="post.paywall.collection" class="pd-wall__opt">
+                  <span>整部专题</span>
+                  <strong>{{ yuan(post.paywall.collection.price) }}</strong>
+                </li>
+                <li v-if="post.paywall.postPrice" class="pd-wall__opt">
+                  <span>只看这一篇</span>
+                  <strong>{{ yuan(post.paywall.postPrice) }}</strong>
+                </li>
+              </ul>
+
+              <PaidLogin @unlocked="onUnlocked" />
+              <p class="pd-wall__note">购买后凭凭证进入；已有凭证直接输入即可。</p>
+            </div>
+          </div>
+        </template>
+
+        <nav class="rd-pager" aria-label="翻章">
+          <button type="button" class="rd-pager__btn" :disabled="!prev" @click="go(prev)">
+            <span class="rd-pager__dir">← 上一篇</span>
+            <span class="rd-pager__title">{{ prev?.title ?? '已经是第一篇' }}</span>
+          </button>
+          <button type="button" class="rd-pager__btn rd-pager__btn--next" :disabled="!next" @click="go(next)">
+            <span class="rd-pager__dir">下一篇 →</span>
+            <span class="rd-pager__title">{{ next?.title ?? '这一部读完了' }}</span>
+          </button>
+        </nav>
+      </article>
+
+      <div v-else class="pd-read pd-read--empty">
+        <p>这个专题还没有内容。</p>
+      </div>
+    </div>
+  </main>
+</template>

@@ -326,7 +326,17 @@ useHead({ title: '后台 · 内容源' })
 .rd2-deep { padding: 20px; }
 .rd2-aihot { display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap; padding: 20px 22px; }
 .rd2-aihot__main { min-width: 0; }
-.rd2-aihot__link { font-size: 12px; color: var(--adm-ink-dim3, #67717f); text-decoration: none; }
+.rd2-aihot__link {
+  /* 文字和箭头必须并排：后台 reset 里 svg 是 display:block，
+     单靠 Tailwind 的 inline 容易被更高优先级的块级规则压掉，这里直接排成 flex */
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--adm-ink-dim3, #67717f);
+  text-decoration: none;
+  white-space: nowrap;
+}
 .rd2-aihot__link:hover { color: var(--adm-accent, #ff4d2e); }
 .rd2-warn { color: var(--adm-accent, #ff4d2e); }
 .rd2-deep__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 14px; }

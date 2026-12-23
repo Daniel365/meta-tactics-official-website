@@ -46,6 +46,7 @@ export default defineNuxtConfig({
     '~/assets/css/tailwind.css',
     '~/assets/css/main.css',
     '~/assets/css/library.css',
+    '~/assets/css/paid.css',
     '~/assets/css/home.css',
   ],
   app: {

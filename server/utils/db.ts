@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { blocksToMd, chapterTitleFromMd, type Block } from './markdown'
+import { ensureContentSchema } from './content'
 
 /**
  * 知识库数据层：SQLite（Node 内置 node:sqlite，零额外依赖）。
@@ -284,6 +285,7 @@ function openDb(): DatabaseSync {
   const n = db.prepare('SELECT COUNT(*) AS n FROM books').get() as { n: number }
   if (n.n === 0) importBooks(db)
   reseedIfOutdated(db)
+  ensureContentSchema(db)
   return db
 }
 

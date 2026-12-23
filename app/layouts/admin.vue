@@ -6,6 +6,11 @@ import { Button } from '@/components/ui/button'
 const route = useRoute()
 const mobileOpen = ref(false)
 const { data: profile } = await useProfile()
+/* 侧栏底部账号行要显示登录名：环境令牌登录时 username 为 null，用兜底文案 */
+const { data: session } = await useFetch<{ authed: boolean; username: string | null }>('/api/admin/session', {
+  key: 'admin-session',
+})
+const acctName = computed(() => session.value?.username || '环境令牌')
 
 const nav = [
   { to: '/admin/profile', label: '个人名片', hint: '首页', icon: IdCard },
@@ -72,15 +77,24 @@ async function logout() {
       </nav>
 
       <div class="adm-side__foot">
-        <a href="/" target="_blank" class="adm-side__link">
-          <ExternalLink class="size-3.5" />
-          查看前台
-        </a>
-        <button type="button" class="adm-side__link" @click="logout">
-          <LogOut class="size-3.5" />
-          退出登录
+        <!-- 账号行：头像 + 「管理员 / 登录名」+ 右侧退出图标，整行就是退出按钮 -->
+        <button
+          type="button"
+          class="adm-acct"
+          title="退出登录"
+          aria-label="退出登录"
+          @click="logout"
+        >
+          <span class="adm-acct__avatar" aria-hidden="true">
+            <img v-if="profile?.avatar" :src="profile.avatar" alt="" />
+            <template v-else>管</template>
+          </span>
+          <span class="adm-acct__text">
+            <strong>管理员</strong>
+            <small>{{ acctName }}</small>
+          </span>
+          <LogOut class="adm-acct__out" />
         </button>
-        <p class="adm-side__stamp">v2 · shadcn</p>
       </div>
     </aside>
 
@@ -275,38 +289,78 @@ async function logout() {
 .adm-side__foot {
   position: relative;
   margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 14px;
+  padding-top: 16px;
   /* 分隔线走 token：写死 #1b222c 在纸白主题下会变成一道黑杠 */
   border-top: 1px solid var(--adm-line3, #1c232d);
 }
-.adm-side__link {
+/* 账号行：一整行就是退出登录，右侧图标替代原来的「退出登录」文字 */
+.adm-acct {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  color: var(--adm-ink-muted2, #8e99a8);
-  font-size: 12.5px;
-  transition: background 0.16s ease, color 0.16s ease;
-  text-align: left;
+  gap: 11px;
   width: 100%;
+  padding: 8px 8px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background 0.16s ease;
 }
-.adm-side__link:hover {
+.adm-acct:hover {
   background: var(--adm-hover, #141a22);
-  color: var(--adm-ink, #ebf0f5);
 }
-.adm-side__stamp {
-  /* 和上面两个链接拉开，别贴在一起；左边距对齐图标列 */
-  margin-top: 10px;
-  padding: 8px 12px 2px;
-  border-top: 1px solid var(--adm-line, #1a212b);
+.adm-acct__avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--adm-accent-weak, rgba(255, 77, 46, 0.14));
+  color: var(--adm-accent-soft-ink, #ff8a76);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+.adm-acct__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.adm-acct__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.adm-acct__text strong {
+  font-family: var(--font-text);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--adm-ink, #ebf0f5);
+  line-height: 1.35;
+}
+.adm-acct__text small {
   font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-  color: var(--adm-ink-dim5, #4f5866);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  /* 登录名比标题淡一档但仍有分量：图2 里两行都偏深，只用 dim 会发灰 */
+  color: var(--adm-ink-muted2, #8e99a8);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adm-acct__out {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  color: var(--adm-ink-dim2, #6f7a89);
+  transition: color 0.16s ease;
+}
+.adm-acct:hover .adm-acct__out {
+  color: var(--adm-ink, #ebf0f5);
 }
 
 /* ---------- 主区 ---------- */
