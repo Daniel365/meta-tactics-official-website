@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BookOpen, CalendarClock, ExternalLink, IdCard, LayoutGrid, LogOut, Menu, Radar, X } from 'lucide-vue-next'
+import { BookOpen, CalendarClock, ExternalLink, IdCard, LayoutGrid, LogOut, Menu, Radar, Settings2, X } from 'lucide-vue-next'
 import { Toaster } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 
@@ -13,12 +13,15 @@ const nav = [
   { to: '/admin/wiki', label: '知识库', hint: '专题 / 章节', icon: BookOpen },
   { to: '/admin/trends', label: '内容来源', hint: 'AIHOT · 雷达', icon: Radar },
   { to: '/admin/tasks', label: '定时任务', hint: '调度中心', icon: CalendarClock },
+  { to: '/admin/config', label: '配置中心', hint: 'CONFIG', icon: Settings2 },
 ]
 
 const isActive = (to: string) => route.path === to || route.path.startsWith(`${to}/`)
 
 /* 后台自己的主题：只影响 /admin，存 cookie 让 SSR 首屏就不闪。首页主题由访客在首页自己切。 */
 const admThemeCookie = useCookie<'dark' | 'light'>('adm_theme', { default: () => 'dark', sameSite: 'lax' })
+/* 服务端读不到 cookie 时 useCookie 给的是 null（不回落 default），归一化一次，别把 null 传进开关 */
+const admTheme = computed<'dark' | 'light'>(() => (admThemeCookie.value === 'light' ? 'light' : 'dark'))
 /* 点哪边亮哪边，不发提示、不打断操作 */
 function setAdmTheme(t: 'dark' | 'light') {
   admThemeCookie.value = t
@@ -35,7 +38,7 @@ async function logout() {
 </script>
 
 <template>
-  <div class="adm" data-admin :data-adm-theme="admThemeCookie">
+  <div class="adm" data-admin :data-adm-theme="admTheme">
     <!-- 侧栏 -->
     <aside class="adm-side" :class="{ 'is-open': mobileOpen }">
       <div class="adm-side__glow" aria-hidden="true" />
@@ -95,7 +98,7 @@ async function logout() {
           <strong>{{ nav.find((n) => isActive(n.to))?.label ?? '后台' }}</strong>
         </div>
         <!-- 后台自己的明暗：和首页同一枚太极开关，点哪边亮哪边 -->
-        <ThemeTaiji class="adm-topbar__theme" :theme="admThemeCookie" @update:theme="setAdmTheme" />
+        <ThemeTaiji class="adm-topbar__theme" :theme="admTheme" @update:theme="setAdmTheme" />
         <Button as="a" href="/" target="_blank" variant="ghost" size="sm" class="adm-topbar__out">
           前台
           <ExternalLink />
@@ -108,7 +111,7 @@ async function logout() {
     </div>
 
     <Toaster
-      :theme="admThemeCookie === 'light' ? 'light' : 'dark'"
+      :theme="admTheme"
       position="top-center"
       rich-colors
       :gap="10"
@@ -389,7 +392,8 @@ async function logout() {
     position: fixed;
     inset: 0;
     z-index: 25;
-    background: rgba(4, 6, 9, 0.66);
+    /* 遮罩跟着主题走：纸白主题下用暖墨半透明，避免整屏压成死黑 */
+    background: var(--adm-overlay, rgba(4, 6, 9, 0.66));
     backdrop-filter: blur(2px);
   }
   .adm-topbar {

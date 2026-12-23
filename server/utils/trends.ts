@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { cfgNumber, cfgString } from './config'
 
 /**
  * 首页雷达：近 30 天的社区信号。
@@ -27,16 +28,19 @@ export type Trend = {
 
 export type SourceStatus = Record<string, 'ok' | 'no-results' | 'unreachable' | 'timeout' | 'error'>
 
-const UA = 'meta-tactics-wiki/1.0 (personal site radar)'
-const DAYS = 30
+// 时间窗 / 超时 / UA / GitHub Token / last30days 路径等都在配置中心（trends.*），改完热生效；
+// LAST30DAYS_SKILL、SSL_CERT_FILE 等旧 env 名保留为回落，见 config.ts 注册表。
+function windowDays(): number {
+  return cfgNumber('trends.window_days')
+}
 
-async function getJson<T>(url: string, ms = 9000): Promise<T> {
+async function getJson<T>(url: string, extraHeaders: Record<string, string> = {}): Promise<T> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), ms)
+  const timer = setTimeout(() => ctrl.abort(), cfgNumber('trends.request_timeout_ms'))
   try {
     const res = await fetch(url, {
       signal: ctrl.signal,
-      headers: { 'user-agent': UA, accept: 'application/json' },
+      headers: { 'user-agent': cfgString('trends.user_agent'), accept: 'application/json', ...extraHeaders },
     })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     return (await res.json()) as T
@@ -52,15 +56,15 @@ function daysAgo(iso: string | number | undefined) {
   return new Date(t).toISOString()
 }
 
-function withinWindow(iso: string, days = DAYS) {
+function withinWindow(iso: string, days = windowDays()) {
   if (!iso) return true
   return Date.now() - Date.parse(iso) <= days * 86_400_000
 }
 
 /* ---------- Hacker News：Algolia 搜索，按热度 ---------- */
 type HnHit = { objectID: string; title?: string; url?: string; points?: number; num_comments?: number; created_at?: string; story_text?: string }
-async function collectHackerNews(query: string): Promise<Trend[]> {
-  const since = Math.floor((Date.now() - DAYS * 86_400_000) / 1000)
+async function collectHackerNews(query: string, days: number): Promise<Trend[]> {
+  const since = Math.floor((Date.now() - days * 86_400_000) / 1000)
   const data = await getJson<{ hits: HnHit[] }>(
     `https://hn.algolia.com/api/v1/search?tags=story&query=${encodeURIComponent(query)}&numericFilters=created_at_i>${since},points>15&hitsPerPage=25`,
   )
@@ -80,11 +84,13 @@ async function collectHackerNews(query: string): Promise<Trend[]> {
 
 /* ---------- GitHub：近 30 天新建且涨星快的仓库 ---------- */
 type GhRepo = { full_name: string; html_url: string; description?: string; stargazers_count: number; created_at: string; topics?: string[] }
-async function collectGitHub(query: string): Promise<Trend[]> {
-  const since = new Date(Date.now() - DAYS * 86_400_000).toISOString().slice(0, 10)
-  // 只要「窗口内新建」的仓库，否则会搜到一堆几年前的老仓库
+async function collectGitHub(query: string, days: number): Promise<Trend[]> {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
+  // 只要「窗口内新建」的仓库，否则会搜到一堆几年前的老仓库；Token 可选，配了提高匿名限流额度
+  const token = cfgString('trends.github_token')
   const data = await getJson<{ items: GhRepo[] }>(
     `https://api.github.com/search/repositories?q=${encodeURIComponent(`${query} created:>${since} stars:>10`)}&sort=stars&order=desc&per_page=15`,
+    token ? { authorization: `Bearer ${token}` } : {},
   )
   return (data.items ?? []).map((r) => ({
     kind: 'repo',
@@ -100,13 +106,13 @@ async function collectGitHub(query: string): Promise<Trend[]> {
 
 /* ---------- Reddit：公开 JSON，被拦就如实标 unreachable ---------- */
 type RdPost = { data: { title: string; permalink: string; ups: number; num_comments: number; created_utc: number; selftext?: string; subreddit: string } }
-async function collectReddit(query: string): Promise<Trend[]> {
+async function collectReddit(query: string, days: number): Promise<Trend[]> {
   const data = await getJson<{ data: { children: RdPost[] } }>(
     `https://www.reddit.com/search.json?q=${encodeURIComponent(query)}&t=month&sort=top&limit=20`,
   )
   return (data.data?.children ?? [])
     .map((c) => c.data)
-    .filter((p) => withinWindow(daysAgo(p.created_utc)) && p.ups >= 20)
+    .filter((p) => withinWindow(daysAgo(p.created_utc), days) && p.ups >= 20)
     .map((p) => ({
       kind: 'post',
       source: 'Reddit',
@@ -126,10 +132,11 @@ async function collectReddit(query: string): Promise<Trend[]> {
 export async function collectTrends(query: string): Promise<{ items: Trend[]; status: SourceStatus }> {
   const q = query.trim()
   const status: SourceStatus = {}
+  const days = windowDays()
   const jobs: [string, () => Promise<Trend[]>][] = [
-    ['hackernews', () => collectHackerNews(q)],
-    ['github', () => collectGitHub(q)],
-    ['reddit', () => collectReddit(q)],
+    ['hackernews', () => collectHackerNews(q, days)],
+    ['github', () => collectGitHub(q, days)],
+    ['reddit', () => collectReddit(q, days)],
   ]
   const out: Trend[] = []
   await Promise.all(
@@ -200,42 +207,47 @@ export async function syncTrends(db: ReturnType<typeof useDb>, query: string) {
 /* ---------- last30days-skill（可选桥接） ---------- */
 
 export function last30daysPath() {
-  return process.env.LAST30DAYS_SKILL || resolve(process.cwd(), '.tools/last30days-skill/skills/last30days')
+  const configured = cfgString('trends.deep_skill_path')
+  return configured.startsWith('~/')
+    ? resolve(process.env.HOME ?? '', configured.slice(2))
+    : resolve(process.cwd(), configured)
 }
 
 export function last30daysInstalled() {
   return existsSync(resolve(last30daysPath(), 'scripts/last30days.py'))
 }
 
-/** 当前主题词：后台上次抓取用的那个，没抓过就用默认词 */
+/** 当前主题词：后台上次抓取用的那个，没抓过就用配置中心默认词 */
 export function trendsQuery(db: ReturnType<typeof useDb>): string {
+  const fallback = cfgString('trends.default_query')
   const raw = db.prepare("SELECT value FROM settings WHERE key = 'trends_meta'").get() as { value: string } | undefined
-  if (!raw) return 'AI agent'
+  if (!raw) return fallback
   try {
     const q = String((JSON.parse(raw.value) as { query?: string }).query ?? '').trim()
-    return q || 'AI agent'
+    return q || fallback
   } catch {
-    return 'AI agent'
+    return fallback
   }
 }
 
 /**
  * 调 skill 的引擎拿 JSON。skill 的 Python 在本机没配证书时会 SSL 失败，
- * 这里显式给 SSL_CERT_FILE（macOS 系统证书包），并限制 90 秒。
+ * 这里显式给 SSL_CERT_FILE（配置中心 trends.ssl_cert_file，env 同名回落），超时同样走配置中心。
  */
 export function runLast30days(topic: string, emit: 'json' | 'compact' = 'json'): Promise<string> {
   const dir = last30daysPath()
+  const sslCertFile = cfgString('trends.ssl_cert_file')
   return new Promise((ok, fail) => {
     execFile(
       'python3',
       ['scripts/last30days.py', '--quick', `--emit=${emit}`, '--auto-resolve', topic],
       {
         cwd: dir,
-        timeout: 90_000,
+        timeout: cfgNumber('trends.digest_timeout_ms'),
         maxBuffer: 8 * 1024 * 1024,
         env: {
           ...process.env,
-          SSL_CERT_FILE: process.env.SSL_CERT_FILE || '/etc/ssl/cert.pem',
+          ...(sslCertFile ? { SSL_CERT_FILE: sslCertFile } : {}),
           PYTHONIOENCODING: 'utf-8',
         },
       },
@@ -333,7 +345,7 @@ export function shapeDigest(topic: string, data: any): Digest {
     engine: 'last30days',
     topic,
     generated_at: data.generated_at ?? new Date().toISOString(),
-    window_days: Number(data.window_days) || DAYS,
+    window_days: Number(data.window_days) || windowDays(),
     clusters: clusters.slice(0, 6),
     status,
   }

@@ -366,7 +366,7 @@ useHead({ title: '后台 · 知识库' })
   font-size: 22px;
   font-weight: 600;
   line-height: 1;
-  color: #fff;
+  color: var(--adm-ink, #ebf0f5);
 }
 .bk-stat small {
   display: block;

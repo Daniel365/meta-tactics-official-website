@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { cfgNumber, cfgString } from './config'
 
 /**
  * AIHOT 接入（https://aihot.news/api/v1，匿名只读，无需 Key）。
@@ -15,9 +16,12 @@ import { resolve } from 'node:path'
  *  - 每小时 150 次是总上限，所以只做「启动补一次 + 手动刷新」，不做首屏现抓。
  */
 
-const BASE = 'https://aihot.news'
+// 接口地址 / 超时 / 默认窗口与模式 / API Key 都在配置中心（aihot.*），改完热生效；
+// env 回落名见 server/utils/config.ts 注册表。
 const UA = 'aihot-api/2.0.0'
-const TIMEOUT = 12_000
+function aihotBase(): string {
+  return cfgString('aihot.base_url')
+}
 
 export type AihotItem = {
   id: string
@@ -72,11 +76,16 @@ export function categoryLabel(c: string) {
 
 async function getJson<T>(path: string, attempt = 0): Promise<T> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT)
+  const timer = setTimeout(() => ctrl.abort(), cfgNumber('aihot.timeout_ms'))
+  const apiKey = cfgString('aihot.api_key')
   try {
-    const res = await fetch(`${BASE}${path}`, {
+    const res = await fetch(`${aihotBase()}${path}`, {
       signal: ctrl.signal,
-      headers: { 'user-agent': UA, accept: 'application/json' },
+      headers: {
+        'user-agent': UA,
+        accept: 'application/json',
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      },
     })
     // 429：按 Retry-After 退一次，最多 2 次
     if (res.status === 429 && attempt < 2) {
@@ -150,7 +159,7 @@ export async function fetchStory(publicId: string): Promise<AihotHot | null> {
   const data: AihotHot = {
     rank: 0,
     title: s.title,
-    url: s.links?.aihot ?? `https://aihot.news/story/${id}`,
+    url: s.links?.aihot ?? `${aihotBase()}/story/${id}`,
     story: id,
     digest: (s.digest ?? s.latest ?? '').trim(),
     source: '',
@@ -166,8 +175,8 @@ export async function fetchStory(publicId: string): Promise<AihotHot | null> {
  * 拉一份快照。两个端点独立失败，谁挂了就记在 errors 里，别让整块空白。
  */
 export async function fetchAihot(opts: { window?: '24h' | '7d'; mode?: 'selected' | 'all' } = {}): Promise<AihotSnapshot> {
-  const window = opts.window ?? '7d'
-  const mode = opts.mode ?? 'selected'
+  const window = opts.window ?? (cfgString('aihot.default_window') as '24h' | '7d')
+  const mode = opts.mode ?? (cfgString('aihot.default_mode') as 'selected' | 'all')
   const errors: Record<string, string> = {}
 
   const [items, hot] = await Promise.all([
@@ -233,9 +242,13 @@ export function saveAihot(db: ReturnType<typeof useDb>, snap: AihotSnapshot) {
   db.prepare("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(KEY, JSON.stringify(snap))
 }
 
-/** 本地装了 AIHOT Skill 就记一下（仅用于后台提示，不依赖它） */
+/** 本地装了 AIHOT Skill 就记一下（仅用于后台提示，不依赖它；路径在配置中心 aihot.skill_path） */
 export function aihotSkillInstalled() {
-  return existsSync(resolve(process.env.HOME ?? '', '.agents/skills/aihot/SKILL.md'))
+  const configured = cfgString('aihot.skill_path')
+  const path = configured.startsWith('~/')
+    ? resolve(process.env.HOME ?? '', configured.slice(2))
+    : resolve(process.cwd(), configured)
+  return existsSync(path)
 }
 
 /**

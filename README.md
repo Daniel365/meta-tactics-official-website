@@ -39,12 +39,22 @@ ai-guide/
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000
+npm run dev        # http://localhost:3200
 npm run build      # 生产构建
 npm run preview    # 预览构建产物
 ```
 
-> dev server 绑定的是 localhost / IPv6，用 `http://localhost:3000` 访问（不要用 `127.0.0.1`）。
+> dev server 绑定的是 localhost / IPv6，用 `http://localhost:3200` 访问（不要用 `127.0.0.1`）。
+
+## 配置中心
+
+运行时配置不在 env 文件里改：登录后台后到 **`/admin/config` 配置中心**维护，保存即热生效。
+
+- 分组：内容来源（AIHOT 地址/超时/默认窗口与模式/API Key、雷达主题词/时间窗/超时/UA/GitHub Token、last30days 路径/证书/超时/保鲜期）、定时调度（总开关/心跳）、登录与会话（有效期/Cookie Secure 策略/应急口令通道开关）。
+- 读取顺序：后台配置（DB）> env 回落（旧名如 `LAST30DAYS_SKILL`、`SSL_CERT_FILE` 仍兼容）> 默认值；每项在页面上标明当前来源，可一键恢复 env / 默认。
+- 敏感项（API Key / Token）AES-256-GCM 加密落库、脱敏回显；变更全部写审计。
+- `.env` 只留引导项：端口/主机、DB 路径 `WIKI_DB`、加密主密钥 `CONFIG_ENCRYPTION_KEY`、会话密钥与初始管理员应急口令（占位见 `.env.example`）；引导项在配置页底部只读明示，改动需重启。
+- 首个管理员在本机打开 `http://localhost:3200/admin/setup` 创建，初始化后入口永久锁定。
 
 ## 修改内容
 

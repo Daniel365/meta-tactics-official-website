@@ -6,7 +6,10 @@
  * - 状态存 settings('scheduler_state')：开关 / cron / 上次结果 / 下次时间，重启不丢
  * - Nitro 启动后由 server/plugins/scheduler.ts 起一个 30 秒 tick（globalThis 单例，防重复启动）
  * - 新任务第一次没有 next_run_at → 首次 tick 立即补跑一次（相当于原来的启动补一次）
+ * - 总开关与心跳间隔在配置中心（scheduler.enabled / scheduler.tick_seconds），改完热生效；
+ *   底层 interval 固定 5 秒醒一次，再按配置间隔决定是否真正 tick。
  */
+import { cfgBool, cfgNumber } from './config'
 
 export type TaskStatus = 'ok' | 'error' | 'skipped'
 
@@ -67,6 +70,7 @@ type SchedulerGlobals = {
   __wikiTaskRunning?: Set<string>
   __wikiSchedulerStarted?: boolean
   __wikiSchedulerTimer?: ReturnType<typeof setInterval>
+  __wikiSchedulerLastTick?: number
 }
 const G = globalThis as unknown as SchedulerGlobals
 
@@ -303,7 +307,7 @@ export function getSchedulerSnapshot(): SchedulerSnapshot {
   return {
     now: new Date().toISOString(),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local',
-    tick_seconds: TICK_MS / 1000,
+    tick_seconds: cfgNumber('scheduler.tick_seconds'),
     tasks: [...defs().values()].map(viewOf),
   }
 }
@@ -329,9 +333,10 @@ async function executeTask(def: TaskDef, opts?: Record<string, any>): Promise<Ta
     return { id: def.id, status: 'skipped', message: '任务正在运行中', ms: 0, ran_at: new Date().toISOString() }
   }
   running.add(def.id)
-  s.runs = (s.runs || 0) + 1
   try {
     const res = normalizeResult(await def.run(opts))
+    // 只在真正跑完后计数：调度器提前占位 next_run_at 不算一次运行，避免「累计 N 次但没有上次结果」
+    s.runs = (s.runs || 0) + 1
     s.last_run_at = new Date(started).toISOString()
     s.last_status = res.status ?? 'ok'
     s.last_message = (res.message ?? '').slice(0, 300)
@@ -341,6 +346,7 @@ async function executeTask(def: TaskDef, opts?: Record<string, any>): Promise<Ta
     console.log(`[scheduler] ${def.id} ${s.last_status}${s.last_message ? ' · ' + s.last_message : ''} (${s.last_ms}ms)`)
     return { id: def.id, status: s.last_status, message: s.last_message, ms: s.last_ms, ran_at: s.last_run_at, detail: res.detail }
   } catch (e: any) {
+    s.runs = (s.runs || 0) + 1
     s.last_run_at = new Date(started).toISOString()
     s.last_status = 'error'
     s.last_message = String(e?.message ?? e ?? '未知错误').slice(0, 300)
@@ -384,11 +390,16 @@ export function updateTask(id: string, patch: { enabled?: boolean; cron?: string
 
 /* ------------------------------------------------------------------ tick */
 
-const TICK_MS = 30_000
+/** 底层醒来间隔；真正 tick 间隔由配置中心 scheduler.tick_seconds 决定，改完热生效。 */
+const WAKE_MS = 5_000
 
 /** 每次 tick：把到点的任务丢进执行器（不阻塞 tick 本身） */
 export async function schedulerTick(): Promise<void> {
+  if (!cfgBool('scheduler.enabled')) return
   const now = Date.now()
+  const last = G.__wikiSchedulerLastTick ?? 0
+  if (last && now - last < cfgNumber('scheduler.tick_seconds') * 1000) return
+  G.__wikiSchedulerLastTick = now
   for (const def of defs().values()) {
     const s = stateOf(def)
     if (!s.enabled || runningSet().has(def.id)) continue
@@ -408,8 +419,8 @@ export function startScheduler(delayMs = 3500) {
     schedulerTick().catch((e: any) => console.warn('[scheduler] tick failed:', String(e?.message ?? e).slice(0, 200)))
   }
   setTimeout(run, delayMs)
-  const timer = setInterval(run, TICK_MS)
+  const timer = setInterval(run, WAKE_MS)
   ;(timer as unknown as { unref?: () => void }).unref?.()
   G.__wikiSchedulerTimer = timer
-  console.log(`[scheduler] started · tick ${TICK_MS / 1000}s · tasks: ${[...defs().keys()].join(', ') || '(none)'}`)
+  console.log(`[scheduler] started · tick ${cfgNumber('scheduler.tick_seconds')}s · tasks: ${[...defs().keys()].join(', ') || '(none)'}`)
 }

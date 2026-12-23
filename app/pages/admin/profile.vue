@@ -863,7 +863,7 @@ useHead({ title: '后台 · 个人名片' })
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1;
-  color: #fff;
+  color: var(--adm-ink, #ebf0f5);
 }
 .pf-card__roles {
   display: flex;

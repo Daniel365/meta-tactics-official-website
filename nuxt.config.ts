@@ -12,6 +12,8 @@ export default defineNuxtConfig({
   runtimeConfig: {
     // 后台旧口令应急通道：仅运维显式设置 NUXT_ADMIN_TOKEN / ADMIN_TOKEN 时有效，无默认口令。
     // 主通道为 /admin/setup 本机初始化的管理员账号（见 server/utils/auth.ts）。
+    // 这是引导项（.env 只留端口 / DB / 加密主密钥 / 初始管理员应急口令）；
+    // 其余运行时配置进 DB 配置中心，后台 /admin/config 维护、热生效（见 server/utils/config.ts）。
     adminToken: '',
   },
   components: [

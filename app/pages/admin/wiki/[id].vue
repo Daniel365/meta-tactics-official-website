@@ -489,7 +489,7 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
   overflow: hidden;
 }
 .ed-item.is-active .ed-item__title {
-  color: #fff;
+  color: var(--adm-ink, #ebf0f5);
 }
 .ed-item__text small {
   font-family: var(--font-mono);
@@ -540,7 +540,7 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
   font-family: var(--font-display);
   font-size: 16px;
   font-weight: 600;
-  color: #fff;
+  color: var(--adm-ink, #ebf0f5);
 }
 .ed-bar__title:hover {
   border-color: var(--adm-line4, #1e252f);
@@ -582,9 +582,9 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 9.5px;
-  color: rgba(255, 255, 255, 0.75);
-  background: rgba(0, 0, 0, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--adm-kbd-ink, rgba(255, 255, 255, 0.75));
+  background: var(--adm-kbd-bg, rgba(0, 0, 0, 0.22));
+  border: 1px solid var(--adm-kbd-line, rgba(255, 255, 255, 0.16));
 }
 
 .ed-panes {
@@ -608,7 +608,7 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
   z-index: 2;
   display: grid;
   place-items: center;
-  background: rgba(13, 16, 21, 0.6);
+  background: var(--adm-scrim, rgba(13, 16, 21, 0.6));
   color: var(--adm-accent, #ff4d2e);
 }
 .ed-write {

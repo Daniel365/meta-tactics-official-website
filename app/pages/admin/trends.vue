@@ -39,7 +39,7 @@ async function refreshAihotNow() {
       method: 'POST',
       body: { window: '7d', mode: 'selected' },
     })
-    await refreshAihot()
+    await Promise.all([refreshAihot(), refreshSched()])
     const bad = Object.keys(r.errors ?? {})
     toast.success(`AIHOT 已更新 · ${r.hot.length} 热点 / ${r.items.length} 精选`, {
       description: bad.length ? `部分端点失败：${bad.join(' / ')}` : '首页「最近在发生什么」已同步',
@@ -59,7 +59,7 @@ async function refreshNow() {
   refreshing.value = true
   try {
     const r = await $fetch<{ count: number; meta: Meta }>('/api/admin/trends/refresh', { method: 'POST', body: { query: query.value } })
-    await refresh()
+    await Promise.all([refresh(), refreshSched()])
     const ok = Object.values(r.meta?.status ?? {}).filter((v) => v === 'ok').length
     toast.success(`已抓 ${r.count} 条`, { description: `可用源 ${ok}/${Object.keys(r.meta?.status ?? {}).length}` })
   } catch (e) {
@@ -80,7 +80,7 @@ async function runDeep() {
       return
     }
     deep.value = r
-    await refresh()
+    await Promise.all([refresh(), refreshSched()])
     toast.success(`深研完成 · ${r.items.length} 条`, {
       description: r.digest?.clusters?.length ? `首页简报已更新（${r.digest.clusters.length} 个焦点）` : '首页简报为空，换个主题词再试',
     })
@@ -110,11 +110,74 @@ function ago(iso: string) {
   return Number.isFinite(d) ? (d <= 0 ? '今天' : `${d} 天前`) : '—'
 }
 
+/* ---------- 定时同步状态 ----------
+ * 本页的三个数据源各自挂在一个定时任务上（aihot / trends / digest），调度器在
+ * /admin/tasks 有完整视图；这里只给一张紧凑的状态条，回答「多久自动同步一次、上次成没成」，
+ * 详情和改 cron 仍然去定时任务页，避免两处重复维护。 */
+type TaskView = {
+  id: string; name: string; enabled: boolean; cron_text: string
+  next_run_at: string | null; last_run_at: string | null
+  last_status: 'ok' | 'error' | 'skipped' | null; last_message: string; running: boolean
+}
+const { data: sched, refresh: refreshSched } = await useFetch<{ tasks: TaskView[] }>('/api/admin/scheduler', {
+  default: () => ({ tasks: [] }),
+})
+
+/** 本页关心的三个任务，顺序 = 数据在页面上的顺序 */
+const SYNC_IDS = ['aihot', 'trends', 'digest']
+const syncTasks = computed(() => {
+  const byId = new Map((sched.value?.tasks ?? []).map((t) => [t.id, t]))
+  return SYNC_IDS.map((id) => byId.get(id)).filter(Boolean) as TaskView[]
+})
+
+/** 相对时间：刚刚 / N 分钟前 / N 小时后，定时任务用这个比绝对时间好读 */
+function rel(iso: string | null, future = false) {
+  if (!iso) return future ? '未排期' : '还没跑过'
+  const ms = future ? Date.parse(iso) - Date.now() : Date.now() - Date.parse(iso)
+  if (!Number.isFinite(ms)) return '—'
+  const min = Math.round(ms / 60000)
+  if (future) {
+    if (min <= 0) return '马上'
+    if (min < 60) return `${min} 分钟后`
+    const h = Math.round(min / 60)
+    return h < 24 ? `${h} 小时后` : `${Math.round(h / 24)} 天后`
+  }
+  if (min < 1) return '刚刚'
+  if (min < 60) return `${min} 分钟前`
+  const h = Math.round(min / 60)
+  return h < 24 ? `${h} 小时前` : `${Math.round(h / 24)} 天前`
+}
+
+const SYNC_LABEL: Record<string, string> = { ok: '成功', error: '失败', skipped: '跳过' }
+
 useHead({ title: '后台 · 内容源' })
 </script>
 
 <template>
   <div class="rd2">
+    <!-- 定时同步状态：三张卡对应下面三块数据，点右侧进定时任务页改 cron -->
+    <section v-if="syncTasks.length" class="rd2-sync" aria-label="定时同步状态">
+      <div v-for="t in syncTasks" :key="t.id" class="rd2-sync__card" :class="{ 'is-off': !t.enabled }">
+        <div class="rd2-sync__top">
+          <span class="rd2-sync__name">{{ t.name }}</span>
+          <Badge v-if="t.running" variant="outline" class="is-soon">运行中</Badge>
+          <Badge v-else-if="!t.enabled" variant="outline" class="is-hidden">已停用</Badge>
+          <Badge v-else-if="t.last_status" variant="outline" :class="STATUS_CLS[t.last_status === 'error' ? 'error' : 'ok']">
+            {{ SYNC_LABEL[t.last_status] }}
+          </Badge>
+        </div>
+        <p class="rd2-sync__cron">{{ t.cron_text }}</p>
+        <p class="rd2-sync__when">
+          <span>上次 {{ rel(t.last_run_at) }}</span>
+          <span v-if="t.enabled" class="rd2-sync__next">下次 {{ rel(t.next_run_at, true) }}</span>
+        </p>
+      </div>
+      <NuxtLink to="/admin/tasks" class="rd2-sync__more">
+        定时任务
+        <ExternalLink class="size-3" />
+      </NuxtLink>
+    </section>
+
     <!-- AIHOT：首页「最近在发生什么」的唯一数据源 -->
     <section class="rd2-card rd2-aihot">
       <div class="rd2-aihot__main">
@@ -146,7 +209,7 @@ useHead({ title: '后台 · 内容源' })
 
     <header class="rd2-head">
       <div>
-        <p class="rd2-label">SOURCES / 英文雷达</p>
+        <p class="rd2-label">COMMUNITY SIGNAL / 社区信号</p>
         <h1 class="rd2-title">社区信号</h1>
         <p class="rd2-lead">Hacker News · GitHub · Reddit（英文源，不上首页，只给深研当素材）。失败源不等于「没人讨论」。</p>
       </div>
@@ -271,4 +334,70 @@ useHead({ title: '后台 · 内容源' })
 .rd2-deep__list li { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 10px; padding-top: 10px; border-top: 1px solid var(--adm-line5, #232a35); }
 .rd2-deep__list a { color: var(--adm-ink, #ebf0f5); text-decoration: none; font-size: 13px; }
 .rd2-deep__sum { grid-column: 2; font-size: 12px; color: var(--adm-ink-dim3, #67717f); }
+
+/* ---------- 定时同步状态条 ---------- */
+.rd2-sync {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  align-items: stretch;
+  gap: 12px;
+}
+.rd2-sync__card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--adm-line5, #232a35);
+  background: var(--adm-surface3, #10141a);
+}
+/* 停用的任务整体压暗：一眼能分出「没在同步」的源 */
+.rd2-sync__card.is-off { opacity: 0.55; }
+.rd2-sync__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rd2-sync__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--adm-ink, #ebf0f5);
+}
+.rd2-sync__cron {
+  margin: 0;
+  font: 500 11px/1.4 var(--font-mono);
+  color: var(--adm-ink-dim3, #67717f);
+}
+.rd2-sync__when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--adm-ink-dim3, #67717f);
+}
+.rd2-sync__next { color: var(--adm-ink-muted2, #8e99a8); }
+.rd2-sync__more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--adm-line5, #232a35);
+  font-size: 12.5px;
+  color: var(--adm-ink-dim3, #67717f);
+  text-decoration: none;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+.rd2-sync__more:hover {
+  color: var(--adm-accent, #ff4d2e);
+  border-color: var(--adm-accent-weak2, rgba(255, 77, 46, 0.4));
+}
+
+@media (max-width: 640px) {
+  .rd2-sync { grid-template-columns: 1fr 1fr; }
+  .rd2-sync__more { grid-column: 1 / -1; padding: 9px 14px; }
+}
 </style>

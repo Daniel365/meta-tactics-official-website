@@ -11,6 +11,7 @@
  *   - digest  last30days 跨平台深研简报（本机没装 skill 就跳过，不算失败）
  */
 import { syncAihot } from './aihot'
+import { cfgNumber, cfgString } from './config'
 import { getDigest, last30daysInstalled, syncDigest, syncTrends, trendsQuery } from './trends'
 import { registerTask, type TaskResult } from './scheduler'
 
@@ -29,8 +30,8 @@ export function registerBuiltinTasks() {
     description: '首页「AI 圈最近，在发生什么」的热点榜与精选。两个端点任一挂掉只记错误，不清空缓存。',
     defaultCron: AIHOT_CRON,
     run: async (opts): Promise<TaskResult> => {
-      const win = opts?.window === '24h' || opts?.window === '7d' ? opts.window : '7d'
-      const mode = opts?.mode === 'all' || opts?.mode === 'selected' ? opts.mode : 'selected'
+      const win = opts?.window === '24h' || opts?.window === '7d' ? opts.window : (cfgString('aihot.default_window') as '24h' | '7d')
+      const mode = opts?.mode === 'all' || opts?.mode === 'selected' ? opts.mode : (cfgString('aihot.default_mode') as 'selected' | 'all')
       const { message, status } = await syncAihot(useDb(), { window: win, mode })
       return { status, message }
     },
@@ -41,9 +42,11 @@ export function registerBuiltinTasks() {
     name: '社区雷达',
     description: 'Hacker News / GitHub / Reddit 英文信号，按后台上次用的主题词抓一轮，写进 trends 表。',
     defaultCron: TRENDS_CRON,
-    run: async (): Promise<TaskResult> => {
+    run: async (opts): Promise<TaskResult> => {
       const db = useDb()
-      const r = await syncTrends(db, trendsQuery(db))
+      // 后台「内容来源」填了主题词手动抓时，用这一次的词（syncTrends 会把它记成下次定时用的主题词）
+      const q = typeof opts?.query === 'string' ? opts.query : ''
+      const r = await syncTrends(db, q || trendsQuery(db))
       return { message: `「${r.meta.query}」抓到 ${r.count} 条 · 可用源 ${r.ok}/${r.total}` }
     },
   })
@@ -56,12 +59,12 @@ export function registerBuiltinTasks() {
     run: async (opts): Promise<TaskResult> => {
       const db = useDb()
       if (!last30daysInstalled()) return { status: 'skipped', message: '本机没装 last30days-skill' }
-      // 后台手动「深研」会传 { topic }：指定主题词、不等 72 小时保鲜期
+      // 后台手动「深研」会传 { topic }：指定主题词、不等保鲜期（配置中心 trends.digest_fresh_hours）
       const manual = typeof opts?.topic === 'string' && opts.topic.trim()
       const query = manual ? String(opts!.topic).trim() : trendsQuery(db)
       const cur = getDigest(db)
-      // 定时跑时，简报还在 72 小时内且非空就不重复烧一次 skill
-      const fresh = cur && cur.clusters.length && Date.now() - Date.parse(cur.generated_at) < 72 * 3600_000
+      // 定时跑时，简报还在保鲜期内且非空就不重复烧一次 skill
+      const fresh = cur && cur.clusters.length && Date.now() - Date.parse(cur.generated_at) < cfgNumber('trends.digest_fresh_hours') * 3600_000
       if (!manual && opts?.force !== true && fresh) {
         return { status: 'skipped', message: `简报还新（${cur.topic} · ${cur.clusters.length} 个焦点）` }
       }

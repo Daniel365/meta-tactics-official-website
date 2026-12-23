@@ -533,8 +533,8 @@ useHead({ title: '后台 · 首页入口' })
   color: var(--adm-ink, #ebf0f5);
 }
 .mod-seg__btn.is-on {
-  background: #1b222c;
-  color: #fff;
+  background: var(--adm-active, #1b222c);
+  color: var(--adm-ink, #ebf0f5);
   box-shadow: inset 0 0 0 1px var(--adm-input, #2a3340);
 }
 </style>

@@ -1,0 +1,540 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
+import { useDb } from './db'
+
+/**
+ * 配置中心：运行时配置进 DB，后台 /admin/config 专门维护，改完热生效（每次读取都查 DB）。
+ *
+ * 分工（与元弈梦媒 / 元弈网关同一原则）：
+ * - .env 只留引导项：端口 / 主机、DB 路径、加密主密钥、初始管理员应急口令、NODE_ENV。
+ *   这些在配置页只读明示（是否已配置、来源），改动需重启，不进 DB（鸡生蛋 / 安全边界）。
+ * - 其余运行时配置全部登记在下面的注册表里：分组、类型校验、默认值、env 回落名。
+ *   读取顺序：DB（后台改过）> env 回落（旧部署兼容）> 注册表默认值；来源在后台明示。
+ * - 敏感项（secret）以 AES-256-GCM 加密落库，主密钥来自引导项
+ *   CONFIG_ENCRYPTION_KEY（或退回 ADMIN_SESSION_SECRET）；两者都没配时拒绝保存敏感项，
+ *   明说原因，绝不明文落库、不用硬编码密钥。回显一律脱敏（只露末 4 位）。
+ * - 每次变更写 config_audit（旧值 / 新值，敏感项脱敏），后台可查最近 50 条。
+ *
+ * 加一项新配置 = 在 CONFIG_DEFS 里多登记一条 + 业务代码改读 cfgString/cfgNumber/cfgBool，
+ * 后台页面、校验、审计、env 回落自动接手。
+ */
+
+export type ConfigType = 'string' | 'number' | 'boolean' | 'enum' | 'url' | 'path' | 'secret'
+export type ConfigValue = string | number | boolean
+export type ConfigSource = 'db' | 'env' | 'default'
+
+export type ConfigDef = {
+  key: string
+  group: string
+  label: string
+  description: string
+  type: ConfigType
+  defaultValue: ConfigValue
+  /** env 回落变量名（旧部署兼容；后台存过 DB 后以 DB 为准） */
+  env?: string
+  options?: { value: string; label: string }[]
+  min?: number
+  max?: number
+  integer?: boolean
+  maxLength?: number
+  allowEmpty?: boolean
+  placeholder?: string
+}
+
+export const CONFIG_GROUPS: { id: string; label: string; description: string }[] = [
+  { id: 'content', label: '内容来源', description: 'AIHOT 热点、社区雷达与 last30days 深研的运行时参数' },
+  { id: 'scheduler', label: '定时调度', description: '调度器开关与心跳间隔（各任务自己的 cron 在定时任务页维护）' },
+  { id: 'auth', label: '登录与会话', description: '管理员会话有效期、Cookie 安全策略与应急口令通道开关' },
+  { id: 'mail', label: '邮件（密码找回）', description: 'SMTP 发信配置。管理员忘记密码时，用这里把一次性重置链接发到管理员邮箱' },
+]
+
+export const CONFIG_DEFS: ConfigDef[] = [
+  // ---- 内容来源：AIHOT ----
+  {
+    key: 'aihot.base_url', group: 'content', label: 'AIHOT 接口地址', type: 'url',
+    description: 'AIHOT 热点 / 精选 / 故事接口的根地址，改完下一次拉取即生效。',
+    defaultValue: 'https://aihot.news', env: 'AIHOT_BASE_URL', maxLength: 300,
+  },
+  {
+    key: 'aihot.timeout_ms', group: 'content', label: 'AIHOT 请求超时（毫秒）', type: 'number',
+    description: '单个 AIHOT 接口的超时上限；429 退避重试不受此项影响。',
+    defaultValue: 12000, env: 'AIHOT_TIMEOUT_MS', min: 1000, max: 60000, integer: true,
+  },
+  {
+    key: 'aihot.default_window', group: 'content', label: 'AIHOT 默认时间窗', type: 'enum',
+    description: '定时同步与后台刷新未指定窗口时用哪个时间窗。',
+    defaultValue: '7d', env: 'AIHOT_DEFAULT_WINDOW',
+    options: [{ value: '24h', label: '近 24 小时' }, { value: '7d', label: '近 7 天' }],
+  },
+  {
+    key: 'aihot.default_mode', group: 'content', label: 'AIHOT 默认模式', type: 'enum',
+    description: '精选只取编辑挑过的条目；全部取窗口内所有条目。',
+    defaultValue: 'selected', env: 'AIHOT_DEFAULT_MODE',
+    options: [{ value: 'selected', label: '精选' }, { value: 'all', label: '全部' }],
+  },
+  {
+    key: 'aihot.api_key', group: 'content', label: 'AIHOT API Key（可选）', type: 'secret',
+    description: 'AIHOT 目前匿名只读、无需 Key；将来需要鉴权时填这里，会以 Authorization: Bearer 发送。加密落库、脱敏回显。',
+    defaultValue: '', env: 'AIHOT_API_KEY', allowEmpty: true, maxLength: 500,
+  },
+  {
+    key: 'aihot.skill_path', group: 'content', label: 'AIHOT Skill 路径', type: 'path',
+    description: '本机 AIHOT Skill 的 SKILL.md 路径，仅用于后台提示是否已装；支持 ~ 开头。',
+    defaultValue: '~/.agents/skills/aihot/SKILL.md', env: 'AIHOT_SKILL_PATH', maxLength: 500,
+  },
+  // ---- 内容来源：社区雷达 / 深研 ----
+  {
+    key: 'trends.default_query', group: 'content', label: '雷达默认主题词', type: 'string',
+    description: '社区雷达（HN / GitHub / Reddit）没有历史主题词时用的默认搜索词。',
+    defaultValue: 'AI agent', env: 'TRENDS_DEFAULT_QUERY', maxLength: 120,
+  },
+  {
+    key: 'trends.window_days', group: 'content', label: '雷达时间窗（天）', type: 'number',
+    description: '雷达只收最近多少天的信号，深研简报的窗口口径同步此项。',
+    defaultValue: 30, env: 'TRENDS_WINDOW_DAYS', min: 1, max: 90, integer: true,
+  },
+  {
+    key: 'trends.request_timeout_ms', group: 'content', label: '雷达请求超时（毫秒）', type: 'number',
+    description: 'HN / GitHub / Reddit 单个来源的请求超时上限。',
+    defaultValue: 9000, env: 'TRENDS_REQUEST_TIMEOUT_MS', min: 1000, max: 60000, integer: true,
+  },
+  {
+    key: 'trends.user_agent', group: 'content', label: '雷达 User-Agent', type: 'string',
+    description: '雷达抓取公开 JSON 时发送的 User-Agent。',
+    defaultValue: 'meta-tactics-wiki/1.0 (personal site radar)', env: 'TRENDS_USER_AGENT', maxLength: 200,
+  },
+  {
+    key: 'trends.github_token', group: 'content', label: 'GitHub Token（可选）', type: 'secret',
+    description: '雷达搜 GitHub 仓库时可选的 Token，用于提高匿名限流额度；不填走匿名。加密落库、脱敏回显。',
+    defaultValue: '', env: 'GITHUB_TOKEN', allowEmpty: true, maxLength: 500,
+  },
+  {
+    key: 'trends.deep_skill_path', group: 'content', label: 'last30days-skill 路径', type: 'path',
+    description: '深研引擎目录（相对路径按项目根目录解析），目录下需有 scripts/last30days.py。',
+    defaultValue: '.tools/last30days-skill/skills/last30days', env: 'LAST30DAYS_SKILL', maxLength: 500,
+  },
+  {
+    key: 'trends.ssl_cert_file', group: 'content', label: '深研 SSL 证书文件', type: 'path',
+    description: '调用 last30days 的 Python 引擎时注入的 SSL_CERT_FILE；留空则不注入。',
+    defaultValue: '/etc/ssl/cert.pem', env: 'SSL_CERT_FILE', allowEmpty: true, maxLength: 500,
+  },
+  {
+    key: 'trends.digest_timeout_ms', group: 'content', label: '深研超时（毫秒）', type: 'number',
+    description: 'last30days 引擎单次运行的超时上限，超时视为失败并保留上一版简报。',
+    defaultValue: 90000, env: 'LAST30DAYS_TIMEOUT_MS', min: 5000, max: 600000, integer: true,
+  },
+  {
+    key: 'trends.digest_fresh_hours', group: 'content', label: '深研简报保鲜期（小时）', type: 'number',
+    description: '定时深研时，上一版简报在此时间内且非空就跳过，不重复烧一次引擎。',
+    defaultValue: 72, env: 'TRENDS_DIGEST_FRESH_HOURS', min: 1, max: 720, integer: true,
+  },
+  // ---- 定时调度 ----
+  {
+    key: 'scheduler.enabled', group: 'scheduler', label: '调度器总开关', type: 'boolean',
+    description: '关掉后所有定时任务都不再自动触发（后台手动运行不受影响）；改完热生效。',
+    defaultValue: true, env: 'SCHEDULER_ENABLED',
+  },
+  {
+    key: 'scheduler.tick_seconds', group: 'scheduler', label: '调度心跳（秒）', type: 'number',
+    description: '调度器多久检查一次有没有任务到点；cron 精度是分钟，30 秒足够。',
+    defaultValue: 30, env: 'SCHEDULER_TICK_SECONDS', min: 5, max: 300, integer: true,
+  },
+  // ---- 登录与会话 ----
+  {
+    key: 'auth.session_ttl_days', group: 'auth', label: '登录会话有效期（天）', type: 'number',
+    description: '管理员登录 Cookie 的有效期；只影响之后新签发的会话，已登录的不受影响。',
+    defaultValue: 7, env: 'ADMIN_SESSION_TTL_DAYS', min: 1, max: 30, integer: true,
+  },
+  {
+    key: 'auth.cookie_secure', group: 'auth', label: 'Cookie Secure 策略', type: 'enum',
+    description: '自动 = 生产环境（NODE_ENV=production）才加 Secure；本机 http 调试保持自动即可。',
+    defaultValue: 'auto', env: 'ADMIN_COOKIE_SECURE',
+    options: [
+      { value: 'auto', label: '自动（生产才 Secure）' },
+      { value: 'always', label: '始终 Secure（仅 https）' },
+      { value: 'never', label: '从不 Secure' },
+    ],
+  },
+  {
+    key: 'auth.emergency_token_enabled', group: 'auth', label: '应急口令通道', type: 'boolean',
+    description: '是否允许用引导项 ADMIN_TOKEN / NUXT_ADMIN_TOKEN 应急登录；关掉后该通道立即失效（含已签发的应急会话）。管理员账号登录不受影响。',
+    defaultValue: true, env: 'ADMIN_EMERGENCY_TOKEN_ENABLED',
+  },
+  // ---- 邮件（密码找回）----
+  {
+    key: 'mail.enabled', group: 'mail', label: '启用邮件找回', type: 'boolean',
+    description: '关掉后「忘记密码」入口直接提示联系运维；重置链接也不再发送。',
+    defaultValue: false, env: 'MAIL_ENABLED',
+  },
+  {
+    key: 'mail.host', group: 'mail', label: 'SMTP 主机', type: 'string',
+    description: 'SMTP 服务器地址，例如 smtp.qq.com / smtp.gmail.com。',
+    defaultValue: '', env: 'SMTP_HOST', maxLength: 200,
+  },
+  {
+    key: 'mail.port', group: 'mail', label: 'SMTP 端口', type: 'number',
+    description: '常见：465（隐式 TLS）、587（STARTTLS）、25（明文，不建议）。',
+    defaultValue: 465, env: 'SMTP_PORT', min: 1, max: 65535, integer: true,
+  },
+  {
+    key: 'mail.secure', group: 'mail', label: '隐式 TLS', type: 'boolean',
+    description: '465 端口选「开」；587 端口选「关」并让服务器用 STARTTLS 升级。',
+    defaultValue: true, env: 'SMTP_SECURE',
+  },
+  {
+    key: 'mail.user', group: 'mail', label: 'SMTP 账号', type: 'string',
+    description: '发信账号（多数服务商就是完整邮箱地址）。',
+    defaultValue: '', env: 'SMTP_USER', maxLength: 200,
+  },
+  {
+    key: 'mail.pass', group: 'mail', label: 'SMTP 密码 / 授权码', type: 'secret',
+    description: '邮箱的 SMTP 授权码（不是登录密码）。加密落库、脱敏回显。',
+    defaultValue: '', env: 'SMTP_PASS', allowEmpty: true, maxLength: 500,
+  },
+  {
+    key: 'mail.from', group: 'mail', label: '发件人地址', type: 'string',
+    description: '收件人看到的 From；留空则用 SMTP 账号。',
+    defaultValue: '', env: 'SMTP_FROM', allowEmpty: true, maxLength: 200,
+  },
+  {
+    key: 'mail.reset_ttl_minutes', group: 'mail', label: '重置链接有效期（分钟）', type: 'number',
+    description: '找回邮件里链接的有效时长，默认 30 分钟，用一次即失效。',
+    defaultValue: 30, env: 'MAIL_RESET_TTL_MINUTES', min: 5, max: 1440, integer: true,
+  },
+  {
+    key: 'mail.tls_insecure', group: 'mail', label: '跳过证书校验', type: 'boolean',
+    description: '仅用于自建 SMTP 用自签证书的情况。公网服务商（QQ/163/Gmail 等）保持关闭。',
+    defaultValue: false, env: 'SMTP_TLS_INSECURE',
+  },
+  {
+    key: 'mail.site_origin', group: 'mail', label: '站点地址（拼重置链接用）', type: 'url',
+    description: '重置链接的前缀，例如 https://your-domain.com。留空则用请求本身的来源，本机调试可用。',
+    defaultValue: '', env: 'SITE_ORIGIN', allowEmpty: true, maxLength: 300,
+  },
+]
+
+const DEF_BY_KEY = new Map(CONFIG_DEFS.map((d) => [d.key, d]))
+
+type ConfigRow = { key: string; value: string; is_secret: number; updated_by: string; updated_at: string }
+
+function ensureConfigTables() {
+  useDb().exec(`
+    CREATE TABLE IF NOT EXISTS config_entries (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      is_secret INTEGER NOT NULL DEFAULT 0,
+      updated_by TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS config_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      key TEXT NOT NULL,
+      action TEXT NOT NULL,
+      old_value TEXT NOT NULL DEFAULT '',
+      new_value TEXT NOT NULL DEFAULT '',
+      actor TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_config_audit_id ON config_audit(id DESC);
+  `)
+}
+
+/* ---------------------------------------------------------- 敏感项加密 */
+
+/** 加密主密钥是引导项，只从 .env 读；没配就返回 null，敏感项拒绝落库。 */
+function masterKey(): { key: Buffer; sourceEnv: string } | null {
+  const fromConfig = process.env.CONFIG_ENCRYPTION_KEY || ''
+  const fromSession = process.env.ADMIN_SESSION_SECRET || ''
+  const secret = fromConfig || fromSession
+  if (!secret) return null
+  const key = Buffer.from(
+    hkdfSync('sha256', secret, 'meta-tactics-official-website', 'config-entries-v1', 32),
+  )
+  return { key, sourceEnv: fromConfig ? 'CONFIG_ENCRYPTION_KEY' : 'ADMIN_SESSION_SECRET' }
+}
+
+export function configEncryptionStatus() {
+  const m = masterKey()
+  return { configured: m !== null, sourceEnv: m?.sourceEnv ?? null }
+}
+
+function encryptSecret(plain: string): string {
+  const m = masterKey()
+  if (!m) {
+    throw createError({
+      statusCode: 400,
+      message: '敏感配置需要加密主密钥：请先在 .env 设置 CONFIG_ENCRYPTION_KEY（或 ADMIN_SESSION_SECRET）并重启，再回来保存',
+    })
+  }
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', m.key, iv)
+  const body = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return ['enc:v1', iv.toString('base64url'), tag.toString('base64url'), body.toString('base64url')].join(':')
+}
+
+function decryptSecret(stored: string): string | null {
+  const m = masterKey()
+  if (!m) return null
+  const parts = stored.split(':')
+  if (parts.length !== 5 || parts[0] !== 'enc' || parts[1] !== 'v1') return null
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', m.key, Buffer.from(parts[2]!, 'base64url'))
+    decipher.setAuthTag(Buffer.from(parts[3]!, 'base64url'))
+    return Buffer.concat([decipher.update(Buffer.from(parts[4]!, 'base64url')), decipher.final()]).toString('utf8')
+  } catch {
+    return null
+  }
+}
+
+function maskSecret(v: string): string {
+  if (!v) return ''
+  return v.length > 4 ? `••••••••${v.slice(-4)}` : '••••••••'
+}
+
+/* ------------------------------------------------------------ 类型校验 */
+
+/** 把外部输入（后台提交 / env 字符串）校验成注册表类型；不合法抛 Error，文案可直接给人看。 */
+function parseValue(def: ConfigDef, raw: unknown): ConfigValue {
+  const bad = (msg: string) => new Error(`${def.label}（${def.key}）：${msg}`)
+  if (def.type === 'boolean') {
+    if (typeof raw === 'boolean') return raw
+    if (typeof raw === 'string') {
+      const s = raw.trim().toLowerCase()
+      if (['true', '1', 'yes', 'on'].includes(s)) return true
+      if (['false', '0', 'no', 'off'].includes(s)) return false
+    }
+    throw bad('必须是布尔值（true / false）')
+  }
+  if (def.type === 'number') {
+    const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN
+    if (!Number.isFinite(n)) throw bad('必须是数字')
+    if (def.integer && !Number.isInteger(n)) throw bad('必须是整数')
+    if (def.min !== undefined && n < def.min) throw bad(`不能小于 ${def.min}`)
+    if (def.max !== undefined && n > def.max) throw bad(`不能大于 ${def.max}`)
+    return n
+  }
+  if (typeof raw !== 'string') throw bad('必须是文本')
+  const s = raw.trim()
+  if (!s && !def.allowEmpty) throw bad('不能为空')
+  const max = def.maxLength ?? 500
+  if (s.length > max) throw bad(`不能超过 ${max} 字`)
+  if (def.type === 'enum') {
+    if (!def.options?.some((o) => o.value === s)) {
+      throw bad(`只能是 ${def.options?.map((o) => o.value).join(' / ')}`)
+    }
+    return s
+  }
+  if (def.type === 'url' && s) {
+    let u: URL
+    try {
+      u = new URL(s)
+    } catch {
+      throw bad('不是合法 URL')
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw bad('只支持 http / https')
+    return s.replace(/\/+$/, '')
+  }
+  return s
+}
+
+/* -------------------------------------------------------------- 读取 */
+
+type Resolved = {
+  value: ConfigValue
+  source: ConfigSource
+  row?: ConfigRow
+  envError?: string
+  decryptError?: boolean
+}
+
+function resolveConfig(def: ConfigDef): Resolved {
+  ensureConfigTables()
+  const row = useDb()
+    .prepare('SELECT key, value, is_secret, updated_by, updated_at FROM config_entries WHERE key = ?')
+    .get(def.key) as ConfigRow | undefined
+  if (row) {
+    if (def.type === 'secret') {
+      const plain = decryptSecret(row.value)
+      if (plain === null) return { value: '', source: 'db', row, decryptError: true }
+      return { value: plain, source: 'db', row }
+    }
+    try {
+      return { value: parseValue(def, JSON.parse(row.value)), source: 'db', row }
+    } catch {
+      // DB 里被手工改坏：不让坏值进业务，继续走 env / 默认值，并在后台明示
+    }
+  }
+  if (def.env) {
+    const raw = process.env[def.env]
+    if (raw !== undefined && raw !== '') {
+      try {
+        return { value: parseValue(def, raw), source: 'env' }
+      } catch (e: any) {
+        return { value: def.defaultValue, source: 'default', envError: String(e?.message ?? e) }
+      }
+    }
+  }
+  return { value: def.defaultValue, source: 'default' }
+}
+
+function defOf(key: string): ConfigDef {
+  const def = DEF_BY_KEY.get(key)
+  if (!def) throw createError({ statusCode: 400, message: `未知配置项：${key}` })
+  return def
+}
+
+/** 业务代码读配置的唯一入口：DB > env 回落 > 默认值，每次现查，改完热生效。 */
+export function cfgValue(key: string): ConfigValue {
+  return resolveConfig(defOf(key)).value
+}
+export function cfgString(key: string): string {
+  return String(cfgValue(key))
+}
+export function cfgNumber(key: string): number {
+  return Number(cfgValue(key))
+}
+export function cfgBool(key: string): boolean {
+  return cfgValue(key) === true
+}
+
+/* ---------------------------------------------------- 后台列表与引导项 */
+
+function displayValue(def: ConfigDef, v: ConfigValue): string {
+  if (def.type === 'secret') return maskSecret(String(v))
+  return String(v).slice(0, 200)
+}
+
+function bootstrapItems() {
+  const enc = configEncryptionStatus()
+  const tokenEnv = process.env.ADMIN_TOKEN ? 'ADMIN_TOKEN' : process.env.NUXT_ADMIN_TOKEN ? 'NUXT_ADMIN_TOKEN' : null
+  const item = (
+    key: string, label: string, description: string, value: string, configured: boolean,
+  ) => ({ key, label, description, value, configured, source: 'bootstrap-env' as const, restartRequired: true })
+  return [
+    item('bootstrap.port', '端口', 'devServer 固定 3200（见 nuxt.config.ts / PORTS.md）；生产可用 NITRO_PORT / PORT 覆盖。改动需重启。',
+      process.env.NITRO_PORT || process.env.PORT || '3200（默认）', Boolean(process.env.NITRO_PORT || process.env.PORT)),
+    item('bootstrap.host', '监听主机', '默认绑 localhost / IPv6，用 http://localhost:3200 访问；生产可用 NITRO_HOST / HOST 覆盖。改动需重启。',
+      process.env.NITRO_HOST || process.env.HOST || 'localhost（默认）', Boolean(process.env.NITRO_HOST || process.env.HOST)),
+    item('bootstrap.wiki_db', '数据库路径 WIKI_DB', 'SQLite 文件位置，配置中心与全部业务数据都在这个库里，不能放进 DB 自举。改动需重启。',
+      process.env.WIKI_DB || '.data/wiki.db（默认）', Boolean(process.env.WIKI_DB)),
+    item('bootstrap.config_encryption_key', '加密主密钥', '敏感配置的 AES-GCM 主密钥，取 CONFIG_ENCRYPTION_KEY，缺失时退回 ADMIN_SESSION_SECRET。只显示是否已配置，永不回显值。',
+      enc.configured ? `已配置（来源 ${enc.sourceEnv}）` : '未配置：敏感项暂不能保存到后台', enc.configured),
+    item('bootstrap.admin_session_secret', '会话签名密钥 ADMIN_SESSION_SECRET', '未配时以管理员密码哈希签名（改密即失效旧会话）。只显示是否已配置。',
+      process.env.ADMIN_SESSION_SECRET ? '已配置' : '未配置（用密码哈希签名）', Boolean(process.env.ADMIN_SESSION_SECRET)),
+    item('bootstrap.admin_token', '初始管理员应急口令', 'ADMIN_TOKEN / NUXT_ADMIN_TOKEN 应急登录通道的口令本体；开关在上方「登录与会话」里热生效，口令本身只在 .env。',
+      tokenEnv ? `已配置（来源 ${tokenEnv}）` : '未配置（无应急口令）', tokenEnv !== null),
+    item('bootstrap.node_env', '运行环境 NODE_ENV', '决定 Cookie Secure 的自动策略等平台行为，由启动方式决定。',
+      process.env.NODE_ENV || '（未设置）', Boolean(process.env.NODE_ENV)),
+  ]
+}
+
+export function listConfig() {
+  ensureConfigTables()
+  const groups = CONFIG_GROUPS.map((g) => ({
+    ...g,
+    items: CONFIG_DEFS.filter((d) => d.group === g.id).map((def) => {
+      const r = resolveConfig(def)
+      const secret = def.type === 'secret'
+      return {
+        key: def.key,
+        group: def.group,
+        label: def.label,
+        description: def.description,
+        type: def.type,
+        options: def.options ?? null,
+        min: def.min ?? null,
+        max: def.max ?? null,
+        placeholder: def.placeholder ?? null,
+        envName: def.env ?? null,
+        defaultValue: secret ? '' : def.defaultValue,
+        // 敏感项永不回显明文：只给脱敏值 + 是否已配置
+        value: secret ? maskSecret(String(r.value)) : r.value,
+        configured: secret ? String(r.value) !== '' || r.source === 'db' : r.source !== 'default',
+        hasDbValue: r.source === 'db',
+        source: r.source,
+        sourceLabel: r.source === 'db' ? '后台配置（DB）' : r.source === 'env' ? `env 回落（${def.env}）` : '默认值',
+        envError: r.envError ?? null,
+        decryptError: r.decryptError === true,
+        restartRequired: false,
+        updatedAt: r.row?.updated_at ?? null,
+        updatedBy: r.row?.updated_by ?? null,
+      }
+    }),
+  }))
+  const audit = useDb()
+    .prepare('SELECT id, key, action, old_value, new_value, actor, created_at FROM config_audit ORDER BY id DESC LIMIT 50')
+    .all()
+  return { groups, bootstrap: bootstrapItems(), audit, encryption: configEncryptionStatus() }
+}
+
+/* -------------------------------------------------------------- 写入 */
+
+/**
+ * 批量保存。values: { key: value }；value 为 null = 删除 DB 值，恢复 env 回落 / 默认值；
+ * 敏感项传空字符串 = 保持不变（页面脱敏回显，留空不覆盖）。
+ * 先全量校验再事务落库，任一项不合法整批不写；每项变更写审计。
+ */
+export function updateConfig(values: Record<string, unknown>, actor: string): { changed: string[] } {
+  ensureConfigTables()
+  const entries = Object.entries(values ?? {})
+  if (!entries.length) throw createError({ statusCode: 400, message: '没有要保存的配置' })
+  type Plan = { def: ConfigDef; kind: 'set' | 'reset' | 'keep'; value?: ConfigValue }
+  const plans: Plan[] = []
+  for (const [key, raw] of entries) {
+    const def = defOf(key)
+    if (raw === null) {
+      plans.push({ def, kind: 'reset' })
+      continue
+    }
+    if (def.type === 'secret' && typeof raw === 'string' && raw.trim() === '') {
+      plans.push({ def, kind: 'keep' })
+      continue
+    }
+    try {
+      plans.push({ def, kind: 'set', value: parseValue(def, raw) })
+    } catch (e: any) {
+      throw createError({ statusCode: 400, message: String(e?.message ?? e) })
+    }
+  }
+  // 敏感项落库前先确认主密钥存在，避免事务写一半才失败
+  if (plans.some((p) => p.kind === 'set' && p.def.type === 'secret')) encryptSecret('probe')
+
+  const db = useDb()
+  const changed: string[] = []
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const upsert = db.prepare(
+      `INSERT INTO config_entries(key, value, is_secret, updated_by, updated_at)
+       VALUES(?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, is_secret = excluded.is_secret,
+         updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    )
+    const del = db.prepare('DELETE FROM config_entries WHERE key = ?')
+    const audit = db.prepare(
+      'INSERT INTO config_audit(key, action, old_value, new_value, actor) VALUES(?, ?, ?, ?, ?)',
+    )
+    for (const plan of plans) {
+      if (plan.kind === 'keep') continue
+      const before = resolveConfig(plan.def)
+      if (plan.kind === 'reset') {
+        if (before.source !== 'db') continue
+        del.run(plan.def.key)
+        const after = resolveConfig(plan.def)
+        audit.run(plan.def.key, 'reset', displayValue(plan.def, before.value), displayValue(plan.def, after.value), actor)
+        changed.push(plan.def.key)
+        continue
+      }
+      const next = plan.value!
+      if (before.source === 'db' && before.value === next) continue
+      const stored = plan.def.type === 'secret' ? encryptSecret(String(next)) : JSON.stringify(next)
+      upsert.run(plan.def.key, stored, plan.def.type === 'secret' ? 1 : 0, actor)
+      audit.run(plan.def.key, 'update', displayValue(plan.def, before.value), displayValue(plan.def, next), actor)
+      changed.push(plan.def.key)
+    }
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  return { changed }
+}

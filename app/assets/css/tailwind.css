@@ -108,6 +108,12 @@
   --adm-accent-weak: rgba(255, 77, 46, 0.08);
   --adm-accent-weak2: rgba(255, 77, 46, 0.4);
   --adm-topbar-bg: rgba(11, 13, 17, 0.82);
+  /* 中性提示片（⌘K 之类的键帽）与加载遮罩：两套主题下都要能和底区分开 */
+  --adm-kbd-ink: rgba(255, 255, 255, 0.75);
+  --adm-kbd-bg: rgba(0, 0, 0, 0.22);
+  --adm-kbd-line: rgba(255, 255, 255, 0.16);
+  --adm-scrim: rgba(13, 16, 21, 0.6);
+  --adm-overlay: rgba(4, 6, 9, 0.66);
 }
 [data-admin][data-adm-theme='light'] {
   --adm-bg: #f6f4ef; --adm-bg2: #f4f1ea; --adm-bg3: #fbfaf7; --adm-bg4: #efece4;
@@ -123,6 +129,12 @@
   --adm-accent-weak: rgba(226, 59, 28, 0.08);
   --adm-accent-weak2: rgba(226, 59, 28, 0.35);
   --adm-topbar-bg: rgba(246, 244, 239, 0.86);
+  /* 纸白主题：键帽改成浅灰底深字，遮罩用暖白半透明（深色遮罩会把纸面压成脏灰） */
+  --adm-kbd-ink: #4a443b;
+  --adm-kbd-bg: #ece7db;
+  --adm-kbd-line: #d9d2c2;
+  --adm-scrim: rgba(246, 244, 239, 0.72);
+  --adm-overlay: rgba(60, 50, 36, 0.34);
   /* 同时把 shadcn 语义色也换掉：按钮、输入框、表格、弹窗都跟着变 */
   --background: #f6f4ef; --foreground: #1c1a16;
   --card: #ffffff; --card-foreground: #1c1a16;

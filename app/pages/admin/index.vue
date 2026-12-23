@@ -1,29 +1,41 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, KeyRound, Loader2, UserRound } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, KeyRound, Loader2, ShieldCheck, UserRound } from 'lucide-vue-next'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
+import { errText } from '~/composables/useAdmin'
 
 definePageMeta({})
 
 const { data: profile } = await useProfile()
 const username = ref('')
 const token = ref('')
-const setupHint = ref('')
+const totp = ref('')
 const error = ref('')
 const busy = ref(false)
+/** 会话检查完之前不出登录表单：未初始化时直接走初始化页，不会先闪一下登录框 */
 const checked = ref(false)
-const inputEl = ref<HTMLInputElement>()
+const totpEl = ref<{ $el?: HTMLInputElement } | null>(null)
+const passEl = ref<{ $el?: HTMLInputElement } | null>(null)
+
+/** shadcn 的 Input 组件模板根节点是原生 input，ref 拿到的是组件实例，真正的 DOM 在 $el 上 */
+function focusEl(ref: { $el?: HTMLInputElement } | null) {
+  const el = ref?.$el
+  if (el instanceof HTMLInputElement) el.focus()
+}
 
 onMounted(async () => {
   try {
     const session = await $fetch<{ authed: boolean; initialized: boolean; canSetup: boolean }>('/api/admin/session')
     if (session.authed) return navigateTo('/admin/profile')
-    if (!session.initialized && session.canSetup) return navigateTo('/admin/setup')
-    if (!session.initialized) setupHint.value = '管理员尚未初始化：请在服务器本机打开 /admin/setup 创建首个管理员账号。'
-  } catch {}
+    // 没初始化就直接去初始化页：本机进得去就是创建表单，远程进得去会看到「仅限本机」的说明，不用在这儿提示
+    if (!session.initialized) return navigateTo('/admin/setup')
+  } catch {
+    // 会话接口挂了也照常出登录表单，登录时后端会再报一次
+  }
   checked.value = true
-  inputEl.value?.focus()
+  await nextTick()
+  focusEl(passEl)
 })
 
 async function login() {
@@ -33,13 +45,16 @@ async function login() {
   try {
     await $fetch('/api/admin/login', {
       method: 'POST',
-      body: { username: username.value.trim(), password: token.value },
+      body: { username: username.value.trim(), password: token.value, totp: totp.value.trim() },
     })
     await navigateTo('/admin/profile')
   } catch (e: any) {
-    error.value = e?.data?.message || e?.data?.statusMessage || '登录失败，检查口令是否正确'
+    error.value = errText(e, '登录失败，检查口令是否正确')
     token.value = ''
-    inputEl.value?.focus()
+    totp.value = ''
+    // 等错误提示渲染完再聚焦（提示节点插在按钮前，会挤动布局）
+    await nextTick()
+    focusEl(passEl)
   } finally {
     busy.value = false
   }
@@ -63,22 +78,27 @@ useHead({ title: '后台登录' })
       </div>
 
       <h1 class="login__title">进入控制台</h1>
-      <p class="login__lead">输入管理员账号和密码。尚未初始化时，本机访问会自动进入初始化引导。</p>
-      <p v-if="setupHint" class="login__error" role="alert">{{ setupHint }}</p>
+      <p class="login__lead">账号或邮箱号都可以登录，再加密码和动态验证码。尚未初始化时会直接进入初始化引导。</p>
 
-      <form class="login__form" @submit.prevent="login">
+      <p v-if="!checked" class="login__checking" role="status">
+        <Loader2 class="size-4 animate-spin" />
+        正在检查登录状态…
+      </p>
+
+      <form v-else class="login__form" @submit.prevent="login">
         <div class="login__field">
           <Label for="username" class="login__label">
             <UserRound class="size-3.5" />
-            管理员账号
+            账号或邮箱号
           </Label>
           <div class="login__input">
             <Input
               id="username"
               v-model="username"
               autocomplete="username"
-              placeholder="初始化时创建的账号"
-              :disabled="!checked || busy"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="管理员账号，或初始化时填的邮箱号"
               @input="error = ''"
             />
           </div>
@@ -91,14 +111,33 @@ useHead({ title: '后台登录' })
           <div class="login__input">
             <Input
               id="token"
-              ref="inputEl"
+              ref="passEl"
               v-model="token"
               type="password"
               autocomplete="current-password"
-              placeholder="管理员密码" 
+              placeholder="管理员密码"
               required
-              :disabled="!checked || busy"
               :aria-invalid="!!error"
+              @input="error = ''"
+            />
+          </div>
+        </div>
+
+        <div class="login__field">
+          <Label for="totp" class="login__label">
+            <ShieldCheck class="size-3.5" />
+            动态验证码
+          </Label>
+          <div class="login__input">
+            <Input
+              id="totp"
+              ref="totpEl"
+              v-model="totp"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              placeholder="验证器里的 6 位数字"
+              maxlength="6"
+              class="login__totp"
               @input="error = ''"
             />
           </div>
@@ -106,7 +145,7 @@ useHead({ title: '后台登录' })
 
         <p v-if="error" class="login__error" role="alert">{{ error }}</p>
 
-        <Button type="button" size="lg" class="login__submit" :disabled="busy || !token" @click="login">
+        <Button type="submit" size="lg" class="login__submit" :disabled="busy || !token || totp.trim().length !== 6">
           <Loader2 v-if="busy" class="animate-spin" />
           <template v-else>
             登录
@@ -115,10 +154,13 @@ useHead({ title: '后台登录' })
         </Button>
       </form>
 
-      <a href="/" class="login__back">
-        <ArrowLeft class="size-3.5" />
-        返回首页
-      </a>
+      <div class="login__foot-links">
+        <NuxtLink to="/admin/forgot" class="login__forgot">忘记密码？用邮箱找回</NuxtLink>
+        <a href="/" class="login__back">
+          <ArrowLeft class="size-3.5" />
+          返回首页
+        </a>
+      </div>
     </div>
 
     <p class="login__foot">ADMIN · ACCOUNT LOGIN · SETUP LOCKED AFTER FIRST ADMIN</p>
@@ -213,7 +255,7 @@ useHead({ title: '后台登录' })
   font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: #fff;
+  color: var(--adm-ink, #ebf0f5);
 }
 .login__lead {
   margin: 8px 0 24px;
@@ -264,6 +306,14 @@ useHead({ title: '后台登录' })
   background: rgba(255, 90, 74, 0.08);
   border: 1px solid rgba(255, 90, 74, 0.22);
 }
+.login__checking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 18px;
+  font-size: 12.5px;
+  color: var(--adm-ink-dim2, #6f7a89);
+}
 .login__submit {
   height: 44px;
   margin-top: 4px;
@@ -274,7 +324,6 @@ useHead({ title: '后台登录' })
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 20px;
   font-size: 12.5px;
   color: var(--adm-ink-dim2, #6f7a89);
   transition: color 0.16s ease;
@@ -296,4 +345,27 @@ useHead({ title: '后台登录' })
 .login__foot code {
   color: var(--adm-ink-dim, #7d8798);
 }
+
+.login__totp {
+  height: 44px;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.35em;
+  text-align: center;
+  background: var(--adm-bg, #0b0d11);
+}
+.login__foot-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.login__forgot {
+  font-size: 12.5px;
+  color: var(--adm-ink-dim2, #6f7a89);
+  transition: color 0.16s ease;
+}
+.login__forgot:hover { color: var(--adm-accent-soft-ink, #ff8a76); }
 </style>
