@@ -23,6 +23,8 @@
   --glass-edge: rgba(255, 255, 255, 0.10);
   --glass-hi: rgba(255, 255, 255, 0.22);
   --glass-bloom: rgba(255, 77, 46, 0.10);
+  /* 入口格子的底色：比容器玻璃略深一档，gap 露出来就是格线 */
+  --glass-cell: rgba(15, 19, 25, 0.55);
   min-height: 100svh;
   background: var(--card-bg);
   color: var(--card-ink);
@@ -45,6 +47,8 @@
   --glass-edge: rgba(255, 255, 255, 0.72);
   --glass-hi: rgba(255, 255, 255, 0.95);
   --glass-bloom: rgba(255, 150, 100, 0.16);
+  /* 纸白主题的格子底色：比容器再白一点，格线靠这点差值显形 */
+  --glass-cell: rgba(255, 255, 255, 0.72);
 }
 
 main.card-page .card-stage {
@@ -351,17 +355,35 @@ main.card-page .card-stage {
   background: var(--glass-fill);
   backdrop-filter: blur(22px) saturate(1.5); -webkit-backdrop-filter: blur(22px) saturate(1.5);
   box-shadow: inset 0 1px 0 var(--glass-hi), 0 24px 60px -40px rgba(0,0,0,.7);
+  /*
+   * 格线靠 gap 露出容器底色来画，卡片自己不画边框：
+   * 原来卡片自带 border-right/bottom + 容器 border，最外一圈是双线、右下角还会戳出来；
+   * 而列数是 auto-fit 算出来的（1–4 列随宽度变），没法用 nth-child 判断谁是最后一列。
+   * gap 方案跟列数无关，永远只画内部线。
+   */
+  gap: 1px;
+  /*
+   * 不能被压：它在 .card-stage（flex + overflow:hidden）里是默认可收缩项，
+   * 视口矮一点就会把最后一行（「进入 →」/「筹备中 · 点我了解」）裁掉。
+   * 高度按内容走，宁可整页滚动也不裁内容。
+   */
+  flex: none;
+}
+.card-module,
+button.card-module {
+  /* 卡片本身不画边框，分隔线全部由上面的 gap 提供 */
+  border: 0;
+  /* 让 gap 的底色透出格线：卡片用比容器玻璃略深/略白一档的底色，玻璃质感保留 */
+  background: var(--glass-cell);
 }
 .card-module {
   position: relative; display: flex; flex-direction: column; gap: 8px; padding: 20px 22px 18px;
-  border-right: 1px solid var(--card-line); border-bottom: 1px solid var(--card-line);
   color: var(--card-ink); text-decoration: none; transition: background .22s ease;
 }
 button.card-module {
-  appearance: none; border: 0; border-right: 1px solid var(--card-line); border-bottom: 1px solid var(--card-line);
-  background: transparent; font: inherit; text-align: left; width: 100%; cursor: pointer;
+  appearance: none; font: inherit; text-align: left; width: 100%; cursor: pointer;
 }
-.card-module:hover { background: color-mix(in oklab, var(--card-accent) 7%, var(--glass-fill)); }
+.card-module:hover { background: color-mix(in oklab, var(--card-accent) 7%, var(--glass-cell)); }
 .card-module__no { font: 500 10px/1 var(--font-mono); letter-spacing: 1.4px; color: var(--card-accent); }
 .card-module__title { font: 500 16px/1.3 "Noto Sans SC", sans-serif; }
 .card-module__summary { font-size: 13px; line-height: 1.65; color: var(--card-muted); }
@@ -650,7 +672,9 @@ main > section.book-content.book-content { padding-bottom: 96px; }
 main > section.feed {
   position: relative; isolation: isolate;
   max-width: 1360px; margin: 0 auto;
-  padding: 0 clamp(20px, 4vw, 64px) 120px;
+  /* 顶部给间距：上面是 .card-stage 的玻璃入口块，底边 44px padding 太挤，
+     两块直接贴在一起会读成「同一个大块」。这里补出明确的段落间隔。 */
+  padding: 64px clamp(20px, 4vw, 64px) 120px;
   height: auto; min-height: 0;
   color: var(--card-ink);
 }

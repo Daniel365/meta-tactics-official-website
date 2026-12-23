@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BookOpen, CalendarClock, ExternalLink, IdCard, LayoutGrid, LogOut, Menu, Radar, Settings2, X } from 'lucide-vue-next'
+import { BookOpen, CalendarClock, ExternalLink, IdCard, LayoutGrid, LogOut, Menu, Puzzle, Radar, Settings2, X } from 'lucide-vue-next'
 import { Toaster } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 
@@ -13,6 +13,7 @@ const nav = [
   { to: '/admin/wiki', label: '知识库', hint: '专题 / 章节', icon: BookOpen },
   { to: '/admin/trends', label: '内容来源', hint: 'AIHOT · 雷达', icon: Radar },
   { to: '/admin/tasks', label: '定时任务', hint: '调度中心', icon: CalendarClock },
+  { to: '/admin/plugins', label: '插件', hint: '辅助管理', icon: Puzzle },
   { to: '/admin/config', label: '配置中心', hint: 'CONFIG', icon: Settings2 },
 ]
 
@@ -278,7 +279,8 @@ async function logout() {
   flex-direction: column;
   gap: 2px;
   padding-top: 14px;
-  border-top: 1px solid #1b222c;
+  /* 分隔线走 token：写死 #1b222c 在纸白主题下会变成一道黑杠 */
+  border-top: 1px solid var(--adm-line3, #1c232d);
 }
 .adm-side__link {
   display: flex;
@@ -297,7 +299,10 @@ async function logout() {
   color: var(--adm-ink, #ebf0f5);
 }
 .adm-side__stamp {
-  padding: 10px 12px 0;
+  /* 和上面两个链接拉开，别贴在一起；左边距对齐图标列 */
+  margin-top: 10px;
+  padding: 8px 12px 2px;
+  border-top: 1px solid var(--adm-line, #1a212b);
   font-family: var(--font-mono);
   font-size: 9.5px;
   letter-spacing: 0.16em;

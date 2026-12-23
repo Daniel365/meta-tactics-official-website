@@ -1,0 +1,257 @@
+{
+  "books": [
+    {
+      "slug": "start-here",
+      "title": "开始之前",
+      "subtitle": "先建立判断力：经验、技术、流量三张地图怎么串起来，以及怎么读这套库。",
+      "chapters": [
+        "01-method.md",
+        "02-read.md",
+        "03-habit.md",
+        "04-tools.md"
+      ]
+    },
+    {
+      "slug": "cross-border",
+      "title": "跨境从 0 到 1",
+      "subtitle": "平台选择、差评选品、小单快反供应链、合规与现金流。写给准备认真做的人。",
+      "chapters": [
+        "01-platforms.md",
+        "02-selection.md",
+        "03-supply-chain.md",
+        "04-compliance.md"
+      ]
+    },
+    {
+      "slug": "content-engine",
+      "title": "内容引擎",
+      "subtitle": "定位、标题、节奏、转化——把「写内容」变成一套可以重复执行的流程。",
+      "chapters": [
+        "01-find-voice.md",
+        "02-headline.md",
+        "03-hook.md",
+        "04-conversion.md"
+      ]
+    },
+    {
+      "slug": "traffic",
+      "title": "流量获取",
+      "subtitle": "算法在推什么、小红书怎么写、短视频怎么拍、私域怎么留人。",
+      "chapters": [
+        "01-algorithm.md",
+        "02-xiaohongshu.md",
+        "03-short-video.md",
+        "04-wechat-private.md"
+      ]
+    },
+    {
+      "slug": "ai-workflow",
+      "title": "AI 工作流",
+      "subtitle": "提示词结构、自动化判断、用 AI 做内容的分工边界。",
+      "chapters": [
+        "01-prompt.md",
+        "02-automation.md",
+        "03-content-ai.md"
+      ]
+    },
+    {
+      "slug": "build",
+      "title": "产品化",
+      "subtitle": "把经验做成 MVP、交付与复购、个人品牌的一句话。",
+      "chapters": [
+        "01-mvp.md",
+        "02-delivery.md",
+        "03-personal-brand.md"
+      ]
+    },
+    {
+      "slug": "sop-199",
+      "title": "知光AI：共创199销转SOP",
+      "subtitle": "从“你好”到“已付款”的六式连招",
+      "chapters": [
+        "01-sop-199.md",
+        "02-sop-199.md",
+        "03-sop-199.md",
+        "04-sop-199.md",
+        "05-sop-199.md",
+        "06-sop-199.md",
+        "07-sop-199.md",
+        "08-sop-199.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/ZdFwwXhwciTJ9Rk1FvdcyqMDnNe"
+    },
+    {
+      "slug": "operator-plan",
+      "title": "知光AI：共创操盘手落地执行计划书",
+      "subtitle": "产品矩阵、引流准备与账号包装的完整路径",
+      "chapters": [
+        "01-operator-plan.md",
+        "02-operator-plan.md",
+        "03-operator-plan.md",
+        "04-operator-plan.md",
+        "05-operator-plan.md",
+        "06-operator-plan.md",
+        "07-operator-plan.md",
+        "08-operator-plan.md",
+        "09-operator-plan.md",
+        "10-operator-plan.md",
+        "11-operator-plan.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/docx/V5s6dCOX6oGre5xIT8GcSsnxnDd"
+    },
+    {
+      "slug": "redbook-traffic",
+      "title": "知光共创六：红书暴力引流大法",
+      "subtitle": "灰豚数据筛选与批量引流的 23 页交付文档",
+      "chapters": [
+        "01-redbook-traffic.md",
+        "02-redbook-traffic.md",
+        "03-redbook-traffic.md",
+        "04-redbook-traffic.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/NN3qwOQHRifiGNkhN18cFtOenQe"
+    },
+    {
+      "slug": "private-domain-camp",
+      "title": "知光共创六：最强私域爆粉巅峰训练营",
+      "subtitle": "第一节课件：私域曝光的渠道与裂变玩法",
+      "chapters": [
+        "01-private-domain-camp.md",
+        "02-private-domain-camp.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/FyPNw2qhDiUCaFkWqshcqabZnZc"
+    },
+    {
+      "slug": "private-domain-manual",
+      "title": "知光共创四：私域打粉实战手册",
+      "subtitle": "从基础概念到小红书自然流底层逻辑",
+      "chapters": [
+        "01-private-domain-manual.md",
+        "02-private-domain-manual.md",
+        "03-private-domain-manual.md",
+        "04-private-domain-manual.md",
+        "05-private-domain-manual.md",
+        "06-private-domain-manual.md",
+        "07-private-domain-manual.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/Ah1zwWOuHi7AsrkJzVicYVYfnSe"
+    },
+    {
+      "slug": "redbook-series",
+      "title": "知光共创三：小红书系列课程",
+      "subtitle": "养号、截流、爆款素材库与批量起号",
+      "chapters": [
+        "01-redbook-series.md",
+        "02-redbook-series.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/Ncq3wnoJ2imS2OkDEFccqAgnnA2"
+    },
+    {
+      "slug": "push-logic",
+      "title": "各平台的底层推流逻辑",
+      "subtitle": "流量、匹配、检测、审核、权重与收录机制",
+      "chapters": [
+        "01-push-logic.md",
+        "02-push-logic.md",
+        "03-push-logic.md",
+        "04-push-logic.md",
+        "05-push-logic.md",
+        "06-push-logic.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/EgfRwCKhwi90dokXIvLcMLiMnnf"
+    },
+    {
+      "slug": "traffic-basics",
+      "title": "知光共创二：引流认知搭建及前期准备",
+      "subtitle": "赛道定位、同行调研与账号设备网络环境",
+      "chapters": [
+        "01-traffic-basics.md",
+        "02-traffic-basics.md",
+        "03-traffic-basics.md",
+        "04-traffic-basics.md",
+        "05-traffic-basics.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/OiXlw2EHsiKfJ5kTEoccKFZpnLe"
+    },
+    {
+      "slug": "entry-primer",
+      "title": "知光互动与流量圈入门一本通",
+      "subtitle": "从流量圈基础认知到自热四要素",
+      "chapters": [
+        "01-entry-primer.md",
+        "02-entry-primer.md",
+        "03-entry-primer.md",
+        "04-entry-primer.md",
+        "05-entry-primer.md"
+      ],
+      "sourceUrl": "https://dcntdkuvhz7y.feishu.cn/wiki/Mqrjw5gCRiOZWYk8X98c6nDQnte"
+    },
+    {
+      "slug": "ai-bushaoxin-guide",
+      "title": "AI不烧心指南（新手）",
+      "subtitle": "如果你打算丢给AI，不建议订阅 从零开始认识 AI，分享实用工具、入门教程和真实案例。 少走弯路，轻松上手，让 AI 真正帮你解决问题。",
+      "chapters": [
+        "01-ai-bushaoxin.md",
+        "02-ai-bushaoxin.md",
+        "03-ai-bushaoxin.md",
+        "04-ai-bushaoxin.md",
+        "05-ai-bushaoxin.md",
+        "06-ai-bushaoxin.md",
+        "07-ai-bushaoxin.md",
+        "08-ai-bushaoxin.md",
+        "09-ai-bushaoxin.md",
+        "10-ai-bushaoxin.md",
+        "11-ai-bushaoxin.md",
+        "12-ai-bushaoxin.md",
+        "13-ai-bushaoxin.md",
+        "14-ai-bushaoxin.md",
+        "15-ai-bushaoxin.md",
+        "16-ai-bushaoxin.md",
+        "17-ai-bushaoxin.md",
+        "18-ai-bushaoxin.md",
+        "19-ai-bushaoxin.md",
+        "20-ai-bushaoxin.md",
+        "21-ai-bushaoxin.md",
+        "22-ai-bushaoxin.md",
+        "23-ai-bushaoxin.md",
+        "24-ai-bushaoxin.md",
+        "25-ai-bushaoxin.md",
+        "26-ai-bushaoxin.md"
+      ],
+      "sourceUrl": "https://caidog.ai/column/xinran"
+    },
+    {
+      "slug": "fde-case100",
+      "title": "Datawhale FDE案例100",
+      "subtitle": "24 个真实 AI 落地案例 · 访谈实录",
+      "chapters": [
+        "01-fde-case100.md",
+        "02-fde-case100.md",
+        "03-fde-case100.md",
+        "04-fde-case100.md",
+        "05-fde-case100.md",
+        "06-fde-case100.md",
+        "07-fde-case100.md",
+        "08-fde-case100.md",
+        "09-fde-case100.md",
+        "10-fde-case100.md",
+        "11-fde-case100.md",
+        "12-fde-case100.md",
+        "13-fde-case100.md",
+        "14-fde-case100.md",
+        "15-fde-case100.md",
+        "16-fde-case100.md",
+        "17-fde-case100.md",
+        "18-fde-case100.md",
+        "19-fde-case100.md",
+        "20-fde-case100.md",
+        "21-fde-case100.md",
+        "22-fde-case100.md",
+        "23-fde-case100.md",
+        "24-fde-case100.md"
+      ],
+      "sourceUrl": "https://www.datawhale.cn/"
+    }
+  ],
+  "updatedAt": "2026-12-21T15:50:55.654Z"
+}

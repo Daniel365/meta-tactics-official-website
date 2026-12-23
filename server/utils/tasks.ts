@@ -10,6 +10,8 @@
  *   - trends  英文社区雷达（HN / GitHub / Reddit），给深研当素材
  *   - digest  last30days 跨平台深研简报（本机没装 skill 就跳过，不算失败）
  */
+import { isPluginEnabled, runAdminPlugin } from './admin-plugins'
+import { isInitialized } from './auth'
 import { syncAihot } from './aihot'
 import { cfgNumber, cfgString } from './config'
 import { getDigest, last30daysInstalled, syncDigest, syncTrends, trendsQuery } from './trends'
@@ -71,6 +73,22 @@ export function registerBuiltinTasks() {
       const { digest } = await syncDigest(db, query)
       if (!digest.clusters.length) return { status: 'skipped', message: `「${query}」这次没聚出焦点，保留上一版` }
       return { message: `「${query}」→ ${digest.clusters.length} 个焦点` }
+    },
+  })
+
+  // 管理端插件「运维巡检助手」的定时任务扩展点：默认关闭，管理员在定时任务页开启后才跑；
+  // 官网未初始化时直接跳过（不建插件表、不触发初始化），插件停用时也跳过。
+  registerTask({
+    id: 'admin-plugin-ops-inspection',
+    name: '运维巡检（管理插件）',
+    description: '只读对照 PORTS.md 与 scripts/lib/projects.mjs 端口登记并逐端口探活；登记不一致只生成提议。默认关闭。',
+    defaultCron: '15 */6 * * *',
+    defaultEnabled: false,
+    run: async (): Promise<TaskResult> => {
+      if (!isInitialized()) return { status: 'skipped', message: '官网未初始化，巡检跳过（不触发初始化）' }
+      if (!isPluginEnabled('ops-inspection')) return { status: 'skipped', message: '运维巡检插件已停用' }
+      const r = await runAdminPlugin('ops-inspection', 'scheduler')
+      return { status: r.connection === 'disconnected' ? 'error' : 'ok', message: r.summary }
     },
   })
 }

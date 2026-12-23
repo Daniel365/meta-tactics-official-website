@@ -234,10 +234,9 @@ useHead({ title: '管理员初始化' })
               <KeyRound class="size-3.5" />
               密码
             </Label>
-            <Input
+            <PasswordInput
               id="setup-password"
               v-model="password"
-              type="password"
               autocomplete="new-password"
               placeholder="至少 10 位，含字母和数字"
               :disabled="busy"
@@ -255,10 +254,9 @@ useHead({ title: '管理员初始化' })
               <KeyRound class="size-3.5" />
               确认密码
             </Label>
-            <Input
+            <PasswordInput
               id="setup-confirm"
               v-model="confirm"
-              type="password"
               autocomplete="new-password"
               placeholder="再次输入密码"
               :disabled="busy"

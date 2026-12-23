@@ -313,7 +313,7 @@ useHead({ title: '后台 · 内容源' })
 .rd2-title { margin: 0; font: 600 28px/1.15 var(--font-display); letter-spacing: -.02em; color: var(--adm-ink, #ebf0f5); }
 .rd2-h2 { margin: 0; font: 600 18px/1.3 var(--font-display); color: var(--adm-ink, #ebf0f5); }
 .rd2-lead { margin: 8px 0 0; max-width: 56ch; font-size: 13px; line-height: 1.65; color: var(--adm-ink-dim3, #67717f); }
-.rd2-actions { display: flex; align-items: flex-end; gap: 10px; }
+.rd2-actions { display: flex; align-items: center; gap: 10px; }
 .rd2-field { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }
 .rd2-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; font-size: 12px; color: var(--adm-ink-dim3, #67717f); }
 .rd2-strip__q { color: var(--adm-ink, #ebf0f5); font-weight: 500; }

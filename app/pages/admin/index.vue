@@ -16,11 +16,20 @@ const busy = ref(false)
 /** 会话检查完之前不出登录表单：未初始化时直接走初始化页，不会先闪一下登录框 */
 const checked = ref(false)
 const totpEl = ref<{ $el?: HTMLInputElement } | null>(null)
-const passEl = ref<{ $el?: HTMLInputElement } | null>(null)
+const passEl = ref<{ focus?: () => void; $el?: HTMLInputElement } | null>(null)
 
-/** shadcn 的 Input 组件模板根节点是原生 input，ref 拿到的是组件实例，真正的 DOM 在 $el 上 */
-function focusEl(ref: { $el?: HTMLInputElement } | null) {
-  const el = ref?.$el
+/**
+ * shadcn 的 Input 根节点就是原生 input，ref 拿到组件实例、真 DOM 在 $el 上；
+ * PasswordInput 外面多包了一层 div（小眼睛要绝对定位），真 DOM 拿不到 $el，
+ * 所以优先用它暴露出来的 focus()，没有再回落到 $el。
+ */
+function focusEl(ref: { focus?: () => void; $el?: HTMLInputElement } | null) {
+  if (!ref) return
+  if (typeof ref.focus === 'function' && !(ref.$el instanceof HTMLInputElement)) {
+    ref.focus()
+    return
+  }
+  const el = ref.$el
   if (el instanceof HTMLInputElement) el.focus()
 }
 
@@ -109,11 +118,10 @@ useHead({ title: '后台登录' })
             密码
           </Label>
           <div class="login__input">
-            <Input
+            <PasswordInput
               id="token"
               ref="passEl"
               v-model="token"
-              type="password"
               autocomplete="current-password"
               placeholder="管理员密码"
               required

@@ -169,11 +169,10 @@ useHead({ title: '后台 · 配置中心' })
           <select v-else-if="item.type === 'enum'" :id="`cfg-${item.key}`" v-model="drafts[item.key]" class="cfg-select">
             <option v-for="o in item.options ?? []" :key="o.value" :value="o.value">{{ o.label }}（{{ o.value }}）</option>
           </select>
-          <Input
+          <PasswordInput
             v-else-if="item.type === 'secret'"
             :id="`cfg-${item.key}`"
             v-model="drafts[item.key]"
-            type="password"
             autocomplete="new-password"
             :placeholder="item.decryptError ? '已保存值无法解密，请重新填写' : item.configured ? `已配置 ${item.value}，留空不改` : '未配置，填写后加密保存'" 
           />

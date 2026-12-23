@@ -119,10 +119,9 @@ useHead({ title: '重置密码' })
       <form v-if="phase === 'form'" class="auth__form" @submit.prevent="begin">
         <div class="auth__field">
           <Label for="reset-password">新密码</Label>
-          <Input
+          <PasswordInput
             id="reset-password"
             v-model="password"
-            type="password"
             autocomplete="new-password"
             placeholder="至少 10 位，含字母和数字"
             :disabled="busy"
@@ -136,10 +135,9 @@ useHead({ title: '重置密码' })
         </div>
         <div class="auth__field">
           <Label for="reset-confirm">确认新密码</Label>
-          <Input
+          <PasswordInput
             id="reset-confirm"
             v-model="confirm"
-            type="password"
             autocomplete="new-password"
             placeholder="再次输入新密码"
             :disabled="busy"
