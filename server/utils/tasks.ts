@@ -16,6 +16,7 @@ import { syncAihot } from './aihot'
 import { cfgNumber, cfgString } from './config'
 import { getDigest, last30daysInstalled, syncDigest, syncTrends, trendsQuery } from './trends'
 import { registerTask, type TaskResult } from './scheduler'
+import { assistantPatrol } from './assistant'
 
 /** AIHOT 同一 IP 每小时 150 次总上限：默认 6 小时一次，一天 4 次，给手动刷新留足余量 */
 const AIHOT_CRON = '0 */6 * * *'
@@ -89,6 +90,19 @@ export function registerBuiltinTasks() {
       if (!isPluginEnabled('ops-inspection')) return { status: 'skipped', message: '运维巡检插件已停用' }
       const r = await runAdminPlugin('ops-inspection', 'scheduler')
       return { status: r.connection === 'disconnected' ? 'error' : 'ok', message: r.summary }
+    },
+  })
+
+  // 管理助手只读巡检（P2）：默认关闭，管理员在定时任务页开启；只聚合研判不写业务。
+  registerTask({
+    id: 'assistant-patrol',
+    name: '管理助手巡检（只读）',
+    description: '聚合书库/章节/入口/雷达异常并研判；不写业务、不自动执行高风险操作。默认关闭。',
+    defaultCron: '30 8 * * *',
+    defaultEnabled: false,
+    run: async (): Promise<TaskResult> => {
+      if (!isInitialized()) return { status: 'skipped', message: '官网未初始化，巡检跳过' }
+      return assistantPatrol()
     },
   })
 }
