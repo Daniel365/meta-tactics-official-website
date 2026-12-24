@@ -9,6 +9,7 @@
  * 而「只有邮箱就能改密」等于把第二因子废掉。
  */
 import { applyNewCredentials, setAdminCookie, TOTP_ISSUER } from '../../../utils/auth'
+import { revokeAdminSessions } from '../../../utils/realtime'
 import { consumeResetToken, resolveResetToken } from '../../../utils/password-reset'
 import { beginSetup, consumeSetup, failSetupAttempt, peekSetup } from '../../../utils/setup-pending'
 import * as totp from '../../../utils/totp'
@@ -64,6 +65,8 @@ export default defineEventHandler(async (event) => {
   }
 
   applyNewCredentials(username, entry.passwordHash, entry.totpSecret)
+  // 改密 + TOTP 重绑：旧会话签名已失效，实时连接同步撤销并主动断开（其他端跳登录）
+  revokeAdminSessions(username, 'credentials_reset')
   consumeResetToken(token)
   consumeSetup(setupToken)
   setAdminCookie(event, username)

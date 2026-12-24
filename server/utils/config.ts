@@ -159,6 +159,12 @@ export const CONFIG_DEFS: ConfigDef[] = [
     description: '是否允许用引导项 ADMIN_TOKEN / NUXT_ADMIN_TOKEN 应急登录；关掉后该通道立即失效（含已签发的应急会话）。管理员账号登录不受影响。',
     defaultValue: true, env: 'ADMIN_EMERGENCY_TOKEN_ENABLED',
   },
+  {
+    key: 'auth.socket_allowed_origins', group: 'auth', label: '实时连接 Origin 白名单', type: 'string',
+    description: 'Socket.IO 管理端握手额外允许的跨源 Origin，逗号分隔（如 https://example.com）。留空 = 只允许同源（与站点地址 mail.site_origin 同源也放行）；握手仍须带有效登录 Cookie。改完热生效。',
+    defaultValue: '', env: 'SOCKET_ALLOWED_ORIGINS', allowEmpty: true, maxLength: 500,
+    placeholder: 'https://example.com',
+  },
   // ---- 邮件（密码找回）----
   {
     key: 'mail.enabled', group: 'mail', label: '启用邮件找回', type: 'boolean',

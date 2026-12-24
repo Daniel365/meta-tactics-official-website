@@ -49,14 +49,46 @@ const STATUS_META: Record<TaskStatus, { label: string; cls: string; icon: unknow
   skipped: { label: '跳过', cls: 'is-skipped', icon: CircleSlash },
 }
 
-/* 时间只在浏览器里算：SSR 与客户端时区/秒级差异会让文本对不上，触发 hydration 告警 */
+/* 时间只在浏览器里算：SSR 与客户端时区/秒级差异会让文本对不上，触发 hydration 告警。
+   数据刷新走实时事件（scheduler:task），不再用 tick 轮询；相对时间随事件/手动刷新一起更新。 */
 const mounted = ref(false)
 const nowTick = ref(Date.now())
+const rt = useRealtime()
+
+/** 事件刷新：重拉快照对账，但别冲掉用户正在编辑的 cron 草稿（草稿偏离旧 cron 的保留）。 */
+let eventRefreshTimer: ReturnType<typeof setTimeout> | null = null
+function refreshFromEvent(snapshot?: Snapshot) {
+  nowTick.value = Date.now()
+  const apply = (snap: Snapshot) => {
+    const oldCron = new Map((data.value?.tasks ?? []).map((t) => [t.id, t.cron]))
+    data.value = snap
+    for (const t of snap.tasks) {
+      if (drafts[t.id] === undefined || drafts[t.id] === oldCron.get(t.id)) drafts[t.id] = t.cron
+    }
+  }
+  if (snapshot?.tasks) {
+    apply(snapshot)
+    return
+  }
+  if (eventRefreshTimer) clearTimeout(eventRefreshTimer)
+  eventRefreshTimer = setTimeout(async () => {
+    await refresh()
+    if (data.value) apply(data.value)
+  }, 150)
+}
+
 onMounted(() => {
   mounted.value = true
-  // 每分钟刷一次「还有多久」，不用整页重取
-  const timer = setInterval(() => (nowTick.value = Date.now()), 30_000)
-  onBeforeUnmount(() => clearInterval(timer))
+  const offTask = rt.onEvent('scheduler:task', (p: any) => {
+    // 连接即推的 snapshot 直接落页；其余事件只带标识，重拉接口对账
+    refreshFromEvent(p?.status === 'snapshot' ? (p.snapshot as Snapshot) : undefined)
+  })
+  const offReconnected = rt.onEvent('realtime:reconnected', () => refreshFromEvent())
+  onBeforeUnmount(() => {
+    offTask()
+    offReconnected()
+    if (eventRefreshTimer) clearTimeout(eventRefreshTimer)
+  })
 })
 
 function abs(iso: string | null) {
@@ -155,7 +187,10 @@ useHead({ title: '后台 · 定时任务' })
       </div>
       <div class="tsk-head__side">
         <ClientOnly>
-          <span class="tsk-tz">{{ data?.timezone }} · 每 {{ data?.tick_seconds }} 秒检查一次</span>
+          <span class="tsk-tz">
+            {{ data?.timezone }} · 每 {{ data?.tick_seconds }} 秒检查一次 ·
+            <span :title="rt.statusLabel.value">{{ rt.status.value === 'connected' ? '实时推送中' : rt.statusLabel.value }}</span>
+          </span>
         </ClientOnly>
         <Button variant="outline" size="sm" :disabled="status === 'pending'" @click="refreshAll">
           <RefreshCw :class="{ 'animate-spin': status === 'pending' }" />

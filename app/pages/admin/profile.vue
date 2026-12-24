@@ -47,7 +47,10 @@ const roles = computed({
   get: () => form.value.roles ?? [],
   set: (v) => (form.value.roles = v),
 })
-const typing = computed(() => form.value.typing ?? [])
+const typing = computed({
+  get: () => form.value.typing ?? [],
+  set: (v) => (form.value.typing = v),
+})
 const stats = computed({
   get: () => form.value.stats ?? [],
   set: (v) => (form.value.stats = v),
@@ -99,15 +102,12 @@ function removeRole(i: number) {
 }
 
 /* ---------- typing ---------- */
-const typingDraft = ref('')
 function addTyping() {
-  const v = typingDraft.value.trim()
-  if (!v || typing.value.includes(v)) return
-  form.value.typing = [...typing.value, v]
-  typingDraft.value = ''
+  if (typing.value.length >= 12) return
+  typing.value = [...typing.value, '']
 }
 function removeTyping(i: number) {
-  form.value.typing = typing.value.filter((_, idx) => idx !== i)
+  typing.value = typing.value.filter((_, idx) => idx !== i)
 }
 
 /* ---------- slogans ---------- */
@@ -350,21 +350,21 @@ useHead({ title: '后台 · 个人名片' })
             <Separator />
 
             <div class="pf-section">
-              <h2 class="pf-section__title">打字机轮播</h2>
-              <p class="pf-hint">首页 <code>$ whoami →</code> 那行循环打字。</p>
-              <div class="pf-chips">
-                <span v-for="(t, i) in typing" :key="t" class="pf-chip">
-                  {{ t }}
-                  <button type="button" aria-label="移除" @click="removeTyping(i)">
-                    <Trash2 class="size-3" />
-                  </button>
-                </span>
-                <span v-if="!typing.length" class="pf-hint">还没加。</span>
+              <div class="pf-section__head">
+                <h2 class="pf-section__title">打字机轮播</h2>
+                <Button variant="outline" size="xs" :disabled="typing.length >= 12" @click="addTyping"><Plus />添加</Button>
               </div>
-              <div class="pf-inline-row">
-                <Input v-model="typingDraft" maxlength="24" placeholder="输入后按 Enter" @keydown.enter.prevent="addTyping" />
-                <Button variant="outline" size="sm" @click="addTyping"><Plus />添加</Button>
+              <p class="pf-hint">
+                首页 <code>$ whoami →</code> 那行按顺序循环打字，直接改文字即可。
+                <span class="pf-hint-inline">{{ typing.length }} / 12</span>
+              </p>
+              <div v-for="(t, i) in typing" :key="i" class="pf-inline-row">
+                <Input v-model="typing[i]" maxlength="24" :placeholder="`第 ${i + 1} 句`" />
+                <Button variant="ghost" size="icon-sm" type="button" aria-label="删除" @click="removeTyping(i)">
+                  <Trash2 />
+                </Button>
               </div>
+              <p v-if="!typing.length" class="pf-hint">还没加，点右上「添加」。</p>
             </div>
           </TabsContent>
 

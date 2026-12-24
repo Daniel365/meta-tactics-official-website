@@ -10,6 +10,7 @@
  *   底层 interval 固定 5 秒醒一次，再按配置间隔决定是否真正 tick。
  */
 import { cfgBool, cfgNumber } from './config'
+import { emitSchedulerTask } from './realtime'
 
 export type TaskStatus = 'ok' | 'error' | 'skipped'
 
@@ -333,6 +334,7 @@ async function executeTask(def: TaskDef, opts?: Record<string, any>): Promise<Ta
     return { id: def.id, status: 'skipped', message: '任务正在运行中', ms: 0, ran_at: new Date().toISOString() }
   }
   running.add(def.id)
+  emitSchedulerTask(def.id, 'running')
   try {
     const res = normalizeResult(await def.run(opts))
     // 只在真正跑完后计数：调度器提前占位 next_run_at 不算一次运行，避免「累计 N 次但没有上次结果」
@@ -343,6 +345,7 @@ async function executeTask(def: TaskDef, opts?: Record<string, any>): Promise<Ta
     s.last_ms = Date.now() - started
     s.next_run_at = nextCronDate(s.cron, new Date())?.toISOString() ?? null
     saveStates()
+    emitSchedulerTask(def.id, s.last_status)
     console.log(`[scheduler] ${def.id} ${s.last_status}${s.last_message ? ' · ' + s.last_message : ''} (${s.last_ms}ms)`)
     return { id: def.id, status: s.last_status, message: s.last_message, ms: s.last_ms, ran_at: s.last_run_at, detail: res.detail }
   } catch (e: any) {
@@ -353,6 +356,7 @@ async function executeTask(def: TaskDef, opts?: Record<string, any>): Promise<Ta
     s.last_ms = Date.now() - started
     s.next_run_at = nextCronDate(s.cron, new Date())?.toISOString() ?? null
     saveStates()
+    emitSchedulerTask(def.id, 'error')
     console.warn(`[scheduler] ${def.id} error · ${s.last_message}`)
     return { id: def.id, status: 'error', message: s.last_message, ms: s.last_ms, ran_at: s.last_run_at }
   } finally {
@@ -385,6 +389,7 @@ export function updateTask(id: string, patch: { enabled?: boolean; cron?: string
     s.next_run_at = s.enabled ? (nextCronDate(expr, new Date())?.toISOString() ?? null) : null
   }
   saveStates()
+  emitSchedulerTask(def.id, 'updated')
   return viewOf(def)
 }
 

@@ -6,6 +6,9 @@ export default defineNuxtConfig({
   devtools: { enabled: true },
   // 端口登记见 ../PORTS.md：官网号段 3200-3299，站点用 3200
   devServer: { port: 3200 },
+  // Socket.IO 实时层同端口挂载（server/plugins/realtime.ts）：Nitro websocket 须显式开启。
+  // 当前 Nitro v2 认 experimental.websocket，features.websocket 是 v3 写法——两个都开，升级不丢。
+  nitro: { experimental: { websocket: true }, features: { websocket: true } },
   // vue-sonner 的 Nuxt 模块会自动注册它自己的样式表；之前漏了这一步，
   // 结果 toast 只有裸文本、没有卡片样式。
   modules: ['vue-sonner/nuxt'],

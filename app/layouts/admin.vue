@@ -12,6 +12,27 @@ const { data: session } = await useFetch<{ authed: boolean; username: string | n
 })
 const acctName = computed(() => session.value?.username || '环境令牌')
 
+/* 实时层：进后台（已登录）建连，登出/离开断开；会话被撤销（其他端登出、改密、重置）跳登录 */
+const rt = useRealtime()
+const rtDotClass = computed(
+  () =>
+    ({
+      connected: 'is-connected',
+      connecting: 'is-connecting',
+      reconnecting: 'is-connecting',
+      disconnected: 'is-down',
+      unauthorized: 'is-down',
+      idle: 'is-idle',
+    })[rt.status.value],
+)
+onMounted(() => {
+  rt.onRevoked(() => {
+    void navigateTo('/admin')
+  })
+  if (session.value?.authed) rt.connect()
+})
+onBeforeUnmount(() => rt.disconnect())
+
 const nav = [
   { to: '/admin/profile', label: '个人名片', hint: '首页', icon: IdCard },
   { to: '/admin/modules', label: '首页入口', hint: 'CRUD', icon: LayoutGrid },
@@ -36,6 +57,7 @@ function setAdmTheme(t: 'dark' | 'light') {
 watch(() => route.fullPath, () => (mobileOpen.value = false))
 
 async function logout() {
+  rt.disconnect()
   try {
     await $fetch('/api/admin/logout', { method: 'POST' })
   } catch {}
@@ -107,7 +129,14 @@ async function logout() {
           <Menu class="size-4" />
         </button>
         <div class="adm-topbar__crumb">
-          <span class="adm-topbar__dot" aria-hidden="true" />
+          <span
+            class="adm-topbar__dot"
+            :class="rtDotClass"
+            :title="rt.statusLabel.value"
+            :aria-label="rt.statusLabel.value"
+            role="status"
+          />
+          <span class="adm-topbar__rt">{{ rt.status.value === 'connected' ? '实时' : rt.statusLabel.value }}</span>
           <span>CONTROL ROOM</span>
           <span class="adm-topbar__sep">/</span>
           <strong>{{ nav.find((n) => isActive(n.to))?.label ?? '后台' }}</strong>
@@ -411,6 +440,22 @@ async function logout() {
   border-radius: 50%;
   background: var(--adm-ok, #4ade80);
   box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.14);
+}
+.adm-topbar__dot.is-connecting {
+  background: var(--adm-warn, #fbbf24);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16);
+}
+.adm-topbar__dot.is-down {
+  background: var(--adm-accent, #ff4d2e);
+  box-shadow: 0 0 0 3px rgba(255, 77, 46, 0.16);
+}
+.adm-topbar__dot.is-idle {
+  background: var(--adm-ink-dim4, #5c6572);
+  box-shadow: none;
+}
+.adm-topbar__rt {
+  letter-spacing: 0.04em;
+  text-transform: none;
 }
 .adm-topbar__sep {
   color: var(--adm-ink-dim6, #3b4451);

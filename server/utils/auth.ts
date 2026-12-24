@@ -244,8 +244,12 @@ function signSession(username: string): string | null {
   return `${payload}.${sig}`
 }
 
-export function sessionUsername(event: H3Event): string | null {
-  const value = getCookie(event, COOKIE)
+/**
+ * 校验会话 cookie 的原始值（HMAC + 过期 + 管理员存在性）。
+ * HTTP 守卫（sessionUsername）与 Socket.IO 握手（sessionUsernameFromCookieHeader）
+ * 共用这一份校验——握手不许比 HTTP 弱，也不许有第二份拷贝。
+ */
+function verifySessionValue(value: string | undefined | null): string | null {
   if (!value) return null
   const parts = value.split('.')
   if (parts.length !== 4 || parts[0] !== 'v2') return null
@@ -268,6 +272,31 @@ export function sessionUsername(event: H3Event): string | null {
   const a = Buffer.from(sig)
   const b = Buffer.from(expected)
   return a.length === b.length && timingSafeEqual(a, b) ? username : null
+}
+
+export function sessionUsername(event: H3Event): string | null {
+  return verifySessionValue(getCookie(event, COOKIE))
+}
+
+/**
+ * Socket.IO 握手版：从原始 Cookie 请求头里取 wiki_admin，走与 HTTP 完全相同的校验。
+ * 无 cookie / 签名不对 / 已过期 / 管理员不存在，一律 null（调用方拒绝握手，不降级 guest）。
+ */
+export function sessionUsernameFromCookieHeader(cookieHeader: string | undefined | null): string | null {
+  if (!cookieHeader) return null
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) continue
+    if (part.slice(0, eq).trim() !== COOKIE) continue
+    let value = part.slice(eq + 1).trim()
+    try {
+      value = decodeURIComponent(value)
+    } catch {
+      /* 原样校验，解码失败多半是伪造值，HMAC 会挡下 */
+    }
+    return verifySessionValue(value)
+  }
+  return null
 }
 
 export function isAdmin(event: H3Event): boolean {
