@@ -2,7 +2,7 @@
 /**
  * 沉浸式阅读页：一次只显示一章。
  * 左：专题目录（可收起）  中：正文（衬线、行宽 34em、进度条）  右：本文大纲
- * 键盘：← → 翻章，F 全屏专注，/ 打开目录
+ * 键盘：← → 翻章，F 全屏专注，E 背景特效开关（默认关），/ 打开目录
  */
 const route = useRoute()
 const router = useRouter()
@@ -78,6 +78,7 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'ArrowLeft' && prev.value) go(prev.value.id)
   else if (e.key === 'ArrowRight' && next.value) go(next.value.id)
   else if (e.key.toLowerCase() === 'f') focus.value = !focus.value
+  else if (e.key.toLowerCase() === 'e') toggleEffects()
   else if (e.key === '/') {
     e.preventDefault()
     tocOpen.value = true
@@ -103,6 +104,8 @@ watch(chapterId, () => {
 
 /* 明暗跟着首页那枚太极走：同一枚 cookie，顶栏里也能直接切 */
 const { theme, setTheme } = useSiteTheme()
+/* 背景特效（全站星网）阅读页默认关，顶栏开关记住选择 */
+const { effectsOn, toggleEffects } = useReadingEffects()
 
 const qrOpen = ref(false)
 
@@ -123,6 +126,10 @@ useHead({
       <span class="rd-bar__chapter">{{ idx + 1 }} / {{ total }}</span>
       <span class="rd-bar__spacer" />
       <ThemeTaiji class="rd-bar__theme" :theme="theme" @update:theme="setTheme" />
+      <button type="button" class="rd-bar__btn" :aria-pressed="effectsOn" :title="effectsOn ? '关闭背景特效 (E)' : '开启背景特效 (E)'" @click="toggleEffects">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><circle cx="12" cy="12" r="2.2" fill="currentColor" /></svg>
+        <span>特效</span>
+      </button>
       <button type="button" class="rd-bar__btn" :aria-pressed="focus" title="专注模式 (F)" @click="focus = !focus">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
         <span>专注</span>

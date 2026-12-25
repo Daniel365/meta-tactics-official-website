@@ -5,6 +5,9 @@ const route = useRoute()
 // 首页 / 知识库书架 / 阅读页都是沉浸式页面：不挂站点导航与页脚
 const immersive = computed(() => route.path === '/' || route.path.startsWith('/wiki') || route.path.startsWith('/books'))
 const chrome = computed(() => !route.path.startsWith('/admin') && !immersive.value)
+// 阅读页背景特效默认关（顶栏可开）；其他前台页面照常
+const { effectsOn: readingEffectsOn } = useReadingEffects()
+const showSiteWeb = computed(() => !route.path.startsWith('/admin') && (!route.path.startsWith('/books') || readingEffectsOn.value))
 const bookCount = ref(0)
 try {
   const { data: books } = await useWikiBooks()
@@ -45,8 +48,8 @@ useHead({
 </script>
 
 <template>
-    <!-- 全站蜘蛛网交织层：官网前台全页面，后台不挂 -->
-    <SiteWeb v-if="!route.path.startsWith('/admin')" />
+    <!-- 全站蜘蛛网交织层：官网前台全页面，后台不挂；阅读页默认关、顶栏可开 -->
+    <SiteWeb v-if="showSiteWeb" />
     <SiteHeader v-if="chrome" />
     <AppToaster />
     <NuxtLayout>
