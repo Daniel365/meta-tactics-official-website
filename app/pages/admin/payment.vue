@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Braces, CreditCard, Loader2, RotateCcw, Save, X } from 'lucide-vue-next'
+import { Braces, Copy, CreditCard, Loader2, RotateCcw, Save, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -34,21 +34,42 @@ const isDirty = (item: ConfigItem) => item.type === 'secret'
   ? typeof drafts[item.key] === 'string' && drafts[item.key].trim() !== ''
   : drafts[item.key] !== item.value
 const dirtyItems = computed(() => items.value.filter(isDirty))
-const saving = ref(false)
+const saving = ref('')
 const resetting = ref('')
 
-async function save() {
-  if (saving.value || !dirtyItems.value.length) return
+/* 与梦媒 3102/payment 同形态：微信 / 支付宝双卡 + 支付通用卡，每卡独立保存 */
+type Section = { id: string; title: string; desc: string; prefix?: string; channel?: 'wechat' | 'alipay' }
+const sections: Section[] = [
+  { id: 'wechat', title: '微信支付', desc: 'Native 扫码支付商户参数', prefix: 'payment.wechat.', channel: 'wechat' },
+  { id: 'alipay', title: '支付宝', desc: '电脑网站支付商户参数', prefix: 'payment.alipay.', channel: 'alipay' },
+  { id: 'general', title: '支付通用', desc: '手工开通与支付事件等通用项' },
+]
+const sectionItems = (s: Section) => s.prefix
+  ? items.value.filter((i) => i.key.startsWith(s.prefix!))
+  : items.value.filter((i) => !i.key.startsWith('payment.wechat.') && !i.key.startsWith('payment.alipay.'))
+const sectionDirty = (s: Section) => sectionItems(s).filter(isDirty)
+const sectionEnabled = (s: Section) => s.prefix ? drafts[`${s.prefix}enabled`] === true : channels.value?.manual?.available
+const notifyItem = (s: Section) => s.prefix ? items.value.find((i) => i.key === `${s.prefix}notify_url`) : undefined
+async function copyNotify(s: Section) {
+  const v = String(drafts[`${s.prefix}notify_url`] ?? notifyItem(s)?.value ?? '')
+  if (!v) return
+  try { await navigator.clipboard.writeText(v); toast.success('已复制回调地址') }
+  catch { toast.info('复制失败，请手动选中复制') }
+}
+
+async function saveSection(s: Section) {
+  const dirty = sectionDirty(s)
+  if (saving.value || !dirty.length) return
   const values: Record<string, unknown> = {}
-  for (const item of dirtyItems.value) values[item.key] = drafts[item.key]
-  saving.value = true
+  for (const item of dirty) values[item.key] = drafts[item.key]
+  saving.value = s.id
   try {
     await $fetch('/api/admin/config', { method: 'PUT', body: { values } })
     await Promise.all([refresh(), refreshChannels()])
-    toast.success('支付配置已保存，热生效')
+    toast.success(`${s.title}配置已保存，热生效`)
   } catch (e) {
     toast.error('保存失败', { description: errText(e) })
-  } finally { saving.value = false }
+  } finally { saving.value = '' }
 }
 async function resetItem(item: ConfigItem) {
   if (!window.confirm(`恢复「${item.label}」到默认值？`)) return
@@ -127,21 +148,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onJsonKey))
       </div>
       <div class="pay-actions">
         <Button variant="outline" @click="openJson"><Braces />JSON 导入/导出</Button>
-        <span v-if="dirtyItems.length" class="pay-dirty">{{ dirtyItems.length }} 项未保存</span>
-        <Button :disabled="saving || !dirtyItems.length" @click="save">
-          <Loader2 v-if="saving" class="animate-spin" /><Save v-else />保存并生效
-        </Button>
+        <span v-if="dirtyItems.length" class="pay-dirty">{{ dirtyItems.length }} 项未保存（在对应卡片保存）</span>
       </div>
     </header>
 
-    <p v-if="channels" class="pay-channels">
-      <span class="pay-tag" :class="channels.wechat?.available ? 'is-ok' : ''">微信{{ channels.wechat?.available ? '可用' : `未开通（缺 ${channels.wechat?.missingCount ?? '?'} 项）` }}</span>
-      <span class="pay-tag" :class="channels.alipay?.available ? 'is-ok' : ''">支付宝{{ channels.alipay?.available ? '可用' : `未开通（缺 ${channels.alipay?.missingCount ?? '?'} 项）` }}</span>
-      <span class="pay-tag" :class="channels.manual?.available ? 'is-ok' : ''">手工开通{{ channels.manual?.available ? '开' : '关' }}</span>
-    </p>
-
-    <section class="pay-card">
-      <div v-for="item in items" :key="item.key" class="pay-row" :class="{ 'is-dirty': isDirty(item) }">
+    <div class="pay-grid">
+    <section v-for="s in sections" :key="s.id" class="pay-card" :class="{ 'pay-card--wide': s.id === 'general' }">
+      <header class="pay-card__head">
+        <div class="pay-card__title">
+          <h2>{{ s.title }}</h2>
+          <span class="pay-tag" :class="sectionEnabled(s) ? 'is-ok' : ''">{{ s.id === 'general' ? `手工开通${sectionEnabled(s) ? '开' : '关'}` : sectionEnabled(s) ? '已启用' : '未启用' }}</span>
+          <span v-if="s.channel && channels" class="pay-tag" :class="channels[s.channel]?.available ? 'is-ok' : ''">{{ channels[s.channel]?.available ? '可用' : `未开通（缺 ${channels[s.channel]?.missingCount ?? '?'} 项）` }}</span>
+          <span v-if="sectionDirty(s).length" class="pay-dirty">{{ sectionDirty(s).length }} 项未保存</span>
+        </div>
+        <p class="pay-desc">{{ s.desc }}</p>
+        <p v-if="notifyItem(s)" class="pay-notify">
+          回调地址：<span class="pay-notify__url">{{ drafts[`${s.prefix}notify_url`] || notifyItem(s)?.value || '未配置' }}</span>
+          <Button v-if="drafts[`${s.prefix}notify_url`] || notifyItem(s)?.value" variant="ghost" size="sm" aria-label="复制回调地址" @click="copyNotify(s)"><Copy /></Button>
+        </p>
+      </header>
+      <div v-for="item in sectionItems(s)" :key="item.key" class="pay-row" :class="{ 'is-dirty': isDirty(item) }">
         <div class="pay-meta">
           <Label :for="`pay-${item.key}`" class="pay-row__label">{{ item.label }}</Label>
           <p class="pay-desc">{{ item.description }}</p>
@@ -158,7 +184,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onJsonKey))
           </Button>
         </div>
       </div>
+      <footer class="pay-card__foot">
+        <Button :disabled="saving === s.id || !sectionDirty(s).length" @click="saveSection(s)">
+          <Loader2 v-if="saving === s.id" class="animate-spin" /><Save v-else />保存{{ s.title }}并生效
+        </Button>
+      </footer>
     </section>
+    </div>
 
     <div v-if="jsonOpen" class="pay-mask" @click.self="jsonOpen = false">
       <div class="pay-dialog" role="dialog" aria-modal="true" aria-label="支付配置 JSON 导入导出">
@@ -196,12 +228,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onJsonKey))
 .pay-lead { margin: 8px 0 0; max-width: 72ch; font-size: 13px; color: var(--adm-ink-dim3, #67717f); }
 .pay-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .pay-dirty { font-size: 12.5px; color: var(--adm-accent, #ff4d2e); }
-.pay-channels { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
 .pay-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border: 1px solid var(--adm-line5, #232a35); border-radius: 999px; font-size: 11.5px; color: var(--adm-ink-dim3, #67717f); white-space: nowrap; }
 .pay-tag.is-ok { color: var(--adm-ok, #4ade80); border-color: rgba(74,222,128,.35); }
-.pay-card { border: 1px solid var(--adm-line5, #232a35); border-radius: 14px; background: var(--adm-surface, #0d1015); overflow: hidden; }
-.pay-row { display: grid; grid-template-columns: minmax(0,1fr) 340px; gap: 18px 28px; padding: 16px 20px; border-top: 1px solid var(--adm-line5, #232a35); align-items: start; }
-.pay-row:first-child { border-top: none; }
+.pay-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; align-items: start; }
+.pay-card { border: 1px solid var(--adm-line5, #232a35); border-radius: 14px; background: var(--adm-surface, #0d1015); overflow: hidden; min-width: 0; }
+.pay-card--wide { grid-column: 1 / -1; }
+.pay-card__head { padding: 16px 20px 4px; }
+.pay-card__title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pay-card__title h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--adm-ink, #ebf0f5); }
+.pay-notify { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 12.5px; color: var(--adm-ink-dim3, #67717f); }
+.pay-notify__url { font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
+.pay-card__foot { display: flex; justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--adm-line5, #232a35); }
+.pay-row { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; padding: 14px 20px; border-top: 1px solid var(--adm-line5, #232a35); align-items: start; }
+.pay-card--wide .pay-row { grid-template-columns: minmax(0,1fr) 340px; gap: 18px 28px; }
 .pay-row.is-dirty { background: rgba(255,77,46,.04); }
 .pay-row__label { font-size: 14px; font-weight: 550; color: var(--adm-ink, #ebf0f5); }
 .pay-desc { margin: 4px 0 0; font-size: 12.5px; color: var(--adm-ink-dim3, #67717f); max-width: 68ch; }
@@ -219,5 +258,5 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onJsonKey))
 .pay-diff li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--adm-line5, #232a35); font-size: 12.5px; color: var(--adm-ink-muted, #a3adbb); }
 .pay-diff code { font-family: var(--font-mono); font-size: 11px; }
 .pay-dialog__foot { display: flex; justify-content: flex-end; gap: 10px; }
-@media (max-width: 900px) { .pay-row { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .pay-grid { grid-template-columns: 1fr; } .pay-card--wide .pay-row { grid-template-columns: 1fr; } }
 </style>
