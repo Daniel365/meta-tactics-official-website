@@ -229,7 +229,7 @@ onMounted(() => {
       const core = ctx!.createRadialGradient(cxp, cyp, 0, cxp, cyp, R * 2.1)
       core.addColorStop(0, color)
       core.addColorStop(1, 'transparent')
-      ctx!.globalAlpha = dark ? 0.16 : 0.08
+      ctx!.globalAlpha = dark ? 0.1 : 0.06
       ctx!.fillStyle = core
       ctx!.fillRect(cxp - R * 2.1, cyp - R * 2.1, R * 4.2, R * 4.2)
       // 轨道环（后半先画、球体、再前半，营造穿插的宇宙感）
@@ -260,13 +260,25 @@ onMounted(() => {
         }
       }
       drawRingHalf(false)
+      // 球体暗盘：压住身后雪花与网，球形才读得出来
+      ctx!.globalAlpha = dark ? 0.62 : 0.5
+      ctx!.fillStyle = dark ? '#0b0906' : '#fff8ec'
+      ctx!.beginPath()
+      ctx!.arc(cxp, cyp, R * 1.02, 0, Math.PI * 2)
+      ctx!.fill()
+      ctx!.globalAlpha = dark ? 0.35 : 0.28
+      ctx!.strokeStyle = color
+      ctx!.lineWidth = 1
+      ctx!.beginPath()
+      ctx!.arc(cxp, cyp, R * 1.02, 0, Math.PI * 2)
+      ctx!.stroke()
       // 球面点阵：正面亮、背面隐
       ctx!.fillStyle = color
       for (let i = 0; i < SPHERE_N; i++) {
         const q = project(sx3[i], sy3[i], sz3[i])
         const front = (q.z + 1) / 2
-        ctx!.globalAlpha = (dark ? 0.85 : 0.7) * (0.06 + front * front * 0.94)
-        const s = (0.7 + front * 1.5) * q.persp
+        ctx!.globalAlpha = Math.min(1, (dark ? 0.95 : 0.8) * (0.08 + front * front * 0.92))
+        const s = (0.85 + front * 1.7) * q.persp
         ctx!.fillRect(q.x - s / 2, q.y - s / 2, s, s)
       }
       // 经纬亮线：赤道与一条经线随球转，读得出旋转
@@ -392,7 +404,7 @@ onMounted(() => {
           const link = 1 - Math.sqrt(d2) / LINK_R
           // 离鼠标越近网越亮；远处只留淡淡一层满屏网
           const near = presence > 0.01 ? Math.max(0, 1 - Math.min(nodes[a].dist, nodes[b].dist) / 300) * presence : 0
-          ctx!.globalAlpha = link * ((dark ? 0.07 : 0.055) + near * (dark ? 0.38 : 0.3))
+          ctx!.globalAlpha = link * ((dark ? 0.11 : 0.085) + near * (dark ? 0.38 : 0.3))
           ctx!.beginPath()
           ctx!.moveTo(nodes[a].x, nodes[a].y)
           ctx!.lineTo(nodes[b].x, nodes[b].y)
