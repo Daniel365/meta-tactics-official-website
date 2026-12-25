@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Braces, ChevronDown, ChevronUp, Loader2, Pencil, Plus, RotateCcw, Save, Trash2, X } from 'lucide-vue-next'
+import { Braces, Copy, GripVertical, Loader2, Pencil, Plus, RotateCcw, Save, Trash2, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -22,7 +22,7 @@ type ChannelCard = {
   checkout_kind: string; checkout_label: string; checkout_supported: boolean
   status: number; enabled: boolean; sort_order: number
   config: Record<string, string | number | boolean>
-  configEntries: { key: string; label: string; required: boolean; value: string | number | boolean; secret: boolean }[]
+  configEntries: { key: string; label: string; required: boolean; value: string | number | boolean; secret: boolean; inputType?: string; placeholder?: string; maxlength?: number | null; rows?: number | null }[]
   extra: Record<string, unknown>; decryptError: boolean; updated_at: string | null
   state: { available: boolean; missing: string[]; missingCount: number; hasAdapter: boolean; checkoutSupported: boolean; unsupportedReason: string | null }
 }
@@ -33,7 +33,7 @@ type CheckoutOption = {
 type ChannelTemplate = {
   channel_type: string; channelLabel: string; checkout_kind: string; checkoutLabel: string
   name: string; description: string
-  fields: { key: string; label: string; required: boolean; secret: boolean; type: string; placeholder: string | null; defaultValue: string | number | boolean }[]
+  fields: { key: string; label: string; required: boolean; secret: boolean; type: string; placeholder: string | null; maxlength?: number | null; rows?: number | null; inputType?: string; defaultValue: string | number | boolean }[]
 }
 type CheckoutChoice = { channel_type: string; channelLabel: string; value: string; label: string; supported: boolean }
 type Payload = {
@@ -44,7 +44,9 @@ type Payload = {
 
 /* 渠道列表走专用表接口（任意 channel_type），通用宽卡仍是配置中心项 */
 const { data, refresh } = await useFetch<Payload>('/api/admin/payment/channels')
-const channelList = computed(() => data.value?.channels ?? [])
+const localOrder = ref<ChannelCard[] | null>(null)
+const channelList = computed(() => localOrder.value ?? data.value?.channels ?? [])
+watch(() => data.value?.channels, () => { localOrder.value = null })
 const generalItems = computed(() => data.value?.general ?? [])
 const checkoutOptions = computed(() => data.value?.checkoutOptions ?? [])
 const checkoutChoices = computed(() => data.value?.checkoutChoices ?? [])
@@ -75,7 +77,7 @@ async function saveGeneral() {
   saving.value = 'general'
   try {
     await $fetch('/api/admin/config', { method: 'PUT', body: { values } })
-    await refresh(); toast.success('支付通用配置已保存，热生效')
+    await refresh(); toast.success('通用配置已保存，热生效')
   } catch (e) { toast.error('保存失败', { description: errText(e) }) }
   finally { saving.value = '' }
 }
@@ -102,21 +104,73 @@ async function toggleChannel(c: ChannelCard, enabled: boolean) {
   } catch (e) { toast.error('操作失败', { description: errText(e) }); await refresh() }
   finally { busyChannel.value = '' }
 }
-async function moveChannel(index: number, dir: -1 | 1) {
-  const list = [...channelList.value]
-  const target = index + dir
-  if (busyChannel.value || target < 0 || target >= list.length) return
-  const [moved] = list.splice(index, 1)
-  list.splice(target, 0, moved!)
-  busyChannel.value = moved!.channel
+/* 渠道表格拖拽排序：拖手柄调整顺序，松手按新顺序落 sort_order（越靠前越大） */
+const dragIndex = ref(-1)
+const dragOverIndex = ref(-1)
+const dragArmed = ref(-1)
+const sorting = ref(false)
+async function persistOrder(next: ChannelCard[]) {
+  const changed = next
+    .map((c, i) => ({ c, sort_order: (next.length - i) * 10 }))
+    .filter((x) => x.sort_order !== x.c.sort_order)
+  if (!changed.length) return
+  sorting.value = true
   try {
-    for (const [i, c] of list.entries()) {
-      const sort = (list.length - i) * 10
-      if (sort !== c.sort_order) await putChannel(c.channel, { sort_order: sort })
-    }
-    await refresh()
-  } catch (e) { toast.error('排序失败', { description: errText(e) }); await refresh() }
-  finally { busyChannel.value = '' }
+    for (const x of changed) await putChannel(x.c.channel, { sort_order: x.sort_order })
+    await refresh(); toast.success('排序已保存', { description: '拖拽顺序已生效' })
+  } catch (e) {
+    toast.error('排序保存失败', { description: errText(e) }); await refresh()
+  } finally {
+    sorting.value = false
+  }
+}
+function onDragStart(i: number, e: DragEvent) {
+  dragIndex.value = i
+  if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)) }
+}
+function onDragOver(i: number, e: DragEvent) {
+  e.preventDefault()
+  dragOverIndex.value = i
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+}
+async function onDrop(i: number) {
+  const from = dragIndex.value
+  dragIndex.value = -1; dragOverIndex.value = -1; dragArmed.value = -1
+  if (from < 0 || from === i || sorting.value) return
+  const next = [...channelList.value]
+  const [moved] = next.splice(from, 1)
+  next.splice(i, 0, moved)
+  localOrder.value = next
+  await persistOrder(next)
+}
+function onDragEnd() { dragIndex.value = -1; dragOverIndex.value = -1; dragArmed.value = -1 }
+async function moveByKeyboard(i: number, dir: number) {
+  const to = i + dir
+  if (sorting.value || to < 0 || to >= channelList.value.length) return
+  const next = [...channelList.value]
+  const [moved] = next.splice(i, 1)
+  next.splice(to, 0, moved)
+  localOrder.value = next
+  await persistOrder(next)
+}
+function filledLabels(c: ChannelCard): string[] {
+  return c.configEntries.filter((e) => String(e.value ?? '').trim() !== '').map((e) => e.label)
+}
+function usableNote(c: ChannelCard): string {
+  if (c.state.available) return '当前可结算'
+  if (!c.state.hasAdapter) return '当前不可结算：无适配器，仅维护配置'
+  if (!c.state.checkoutSupported) return `当前不可结算：${c.state.unsupportedReason || '结算方式暂未接通'}`
+  if (!c.enabled) return '当前不可结算：渠道未启用'
+  if (c.state.missingCount) return `当前不可结算：还缺 ${c.state.missing.join('、')}`
+  return '当前不可结算'
+}
+function notifyUrl(c: ChannelCard): string {
+  const v = c.config?.notify_url ?? c.config?.notifyUrl
+  return typeof v === 'string' && !v.includes('*') ? v : ''
+}
+async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text); toast.success('已复制回调地址') }
+  catch { toast.info('复制失败，请手动选中复制') }
 }
 async function deleteChannel(c: ChannelCard) {
   if (!window.confirm(`删除渠道「${c.name}」？商户参数将一并移除，记审计。`)) return
@@ -152,6 +206,8 @@ function onChannelTypeChange() {
   if (form.channel_type === 'wechat' || form.channel_type === 'alipay') {
     if (!form.name.trim() || form.name === '微信支付' || form.name === '支付宝')
       form.name = channelLabelOf(form.channel_type)
+    const tpl = selectedTemplate.value
+    if (tpl) applyTemplate(tpl, true)
   }
 }
 const configRows = ref<ConfigRow[]>([])
@@ -180,6 +236,31 @@ function configRowLabel(row: ConfigRow): string {
     if (f) return f.label
   }
   return configFieldLabels.value[key] ?? '自定义参数'
+}
+/** 控件类型：后端模板元数据优先，兜底按神泉口径（私钥/公钥/证书文本域，接入方式下拉，沙箱开关，其余普通输入，不用密码框） */
+function rowFieldMeta(row: ConfigRow) {
+  const key = row.key.trim()
+  for (const t of channelTemplates.value) {
+    const f = t.fields.find((x) => x.key === key && t.channel_type === effectiveChannelType.value)
+    if (f) return f
+  }
+  return null
+}
+function rowInputType(row: ConfigRow): string {
+  const meta = rowFieldMeta(row)?.inputType
+  if (meta) return meta
+  const key = row.key.trim()
+  if (key === 'mode') return 'select'
+  if (key === 'sandbox' || typeof row.value === 'boolean') return 'switch'
+  if (['private_key', 'platform_public_key', 'public_key', 'alipay_public_key'].includes(key)) return 'textarea'
+  return 'input'
+}
+function sortConfigRows(rows: ConfigRow[]): ConfigRow[] {
+  const order = selectedTemplate.value?.fields.map((f) => f.key) ?? []
+  return [...rows].sort((a, b) => {
+    const ia = order.indexOf(a.key.trim()); const ib = order.indexOf(b.key.trim())
+    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)
+  })
 }
 const selectedCheckout = computed(() => checkoutOptions.value.find((o) =>
   o.channel_type === effectiveChannelType.value && o.value === form.checkout_kind) ?? null)
@@ -221,15 +302,15 @@ const missingRequiredLabels = computed(() => {
     })
     .map((key) => configRowLabel({ key, value: '' }))
 })
-/* 一键填充微信/支付宝模板：只补齐缺少的参数，已填写（含掩码）不覆盖 */
-function applyTemplate(template: ChannelTemplate) {
+/* 自动带入微信/支付宝参数项：只补齐缺少的参数，已填写（含掩码）不覆盖，不设填充按钮 */
+function applyTemplate(template: ChannelTemplate, silent = false) {
   let current: Record<string, unknown> = {}
   if (configTab.value === 'json') {
     try {
       const parsed = JSON.parse(configJsonText.value)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('x')
       current = parsed
-    } catch { toast.error('商户参数 JSON 不合法，修正后再填充模板'); return }
+    } catch { toast.error('商户参数 JSON 不合法，请先修正'); return }
   } else {
     const config = rowsToConfig()
     if (!config) return
@@ -245,11 +326,7 @@ function applyTemplate(template: ChannelTemplate) {
   }
   for (const [key, value] of Object.entries(current))
     if (!(key in merged)) merged[key] = value
-  // 键字母序（JSON 模式与逐项填写同序）
-  const sorted: Record<string, unknown> = {}
-  for (const key of Object.keys(merged).sort()) sorted[key] = merged[key]
-  Object.keys(merged).forEach((k) => delete merged[k])
-  Object.assign(merged, sorted)
+  // 神泉表单顺序（模板字段在前，自定义参数在后；JSON 与逐项填写同序）
   form.channel_type = template.channel_type
   form.checkout_kind = template.checkout_kind
   if (template.channel_type === 'alipay' && 'mode' in merged)
@@ -263,7 +340,7 @@ function applyTemplate(template: ChannelTemplate) {
       key, value: typeof value === 'boolean' ? value : String(value ?? ''),
     }))
   }
-  toast.success(`已填充${template.channelLabel}模板`, {
+  if (!silent) toast.success(`已带入${template.channelLabel}参数项`, {
     description: added ? `补齐 ${added} 项参数，已填写的内容未覆盖` : '参数已齐全，已填写的内容未覆盖',
   })
 }
@@ -277,16 +354,16 @@ function switchConfigTab(tab: 'kv' | 'json') {
     try {
       const parsed = JSON.parse(configJsonText.value)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('x')
-      configRows.value = Object.entries(parsed).map(([key, value]) => ({
+      configRows.value = sortConfigRows(Object.entries(parsed).map(([key, value]) => ({
         key, value: typeof value === 'boolean' ? value : String(value ?? ''),
-      }))
+      })))
     } catch { toast.error('商户参数 JSON 不合法，修正后再切换'); return }
   }
   configTab.value = tab
 }
 function openCreate() {
   formMode.value = 'create'; formOriginalChannel.value = ''; formOriginalName.value = ''
-  Object.assign(form, { channel_type: '', custom_channel_type: '', name: '', description: '', checkout_kind: '', enabled: false, sort_order: 0, extraText: '{}' })
+  Object.assign(form, { channel_type: '', custom_channel_type: '', name: '', description: '', checkout_kind: '', enabled: false, sort_order: channelList.value.length ? Math.min(...channelList.value.map((c) => c.sort_order)) - 10 : 0, extraText: '{}' })
   configRows.value = [{ key: '', value: '' }]
   configTab.value = 'kv'; configJsonText.value = '{}'; formOpen.value = true
 }
@@ -299,9 +376,11 @@ function openEdit(c: ChannelCard) {
     checkout_kind: c.checkout_kind, enabled: c.enabled, sort_order: c.sort_order,
     extraText: JSON.stringify(c.extra ?? {}, null, 2),
   })
-  configRows.value = c.configEntries.length
-    ? c.configEntries.map((e) => ({ key: e.key, value: e.value }))
-    : [{ key: '', value: '' }]
+  const rows: ConfigRow[] = c.configEntries.map((e) => ({ key: e.key, value: e.value }))
+  const tpl = channelTemplates.value.find((x) => x.channel_type === c.channel_type)
+  for (const f of tpl?.fields ?? [])
+    if (!rows.some((r) => r.key === f.key)) rows.push({ key: f.key, value: f.defaultValue })
+  configRows.value = rows.length ? sortConfigRows(rows) : [{ key: '', value: '' }]
   configTab.value = 'kv'; configJsonText.value = JSON.stringify(c.config ?? {}, null, 2)
   formOpen.value = true
 }
@@ -423,48 +502,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <section class="pay-card">
       <header class="pay-card__head">
         <div class="pay-card__title">
-          <h2>支付渠道</h2>
-          <span class="pay-tag">{{ channelList.length }} 个渠道 · 按排序权重展示</span>
-        </div>
-        <p class="pay-desc">启停、排序、增删改都在这里；结算方式与商户参数在编辑表单里维护，参数可一键填充微信 / 支付宝模板。</p>
-      </header>
-      <div v-if="!channelList.length" class="pay-empty">暂无渠道，点「新增渠道」添加。</div>
-      <div v-for="(c, i) in channelList" :key="c.channel" class="pay-channel">
-        <div class="pay-channel__main">
-          <div class="pay-channel__title">
-            <strong>{{ c.name }}</strong>
-            <span class="pay-tag" :class="c.enabled ? 'is-ok' : ''">{{ c.enabled ? '已启用' : '未启用' }}</span>
-            <span v-if="c.state.checkoutSupported" class="pay-tag" :class="c.state.available ? 'is-ok' : ''">
-              {{ c.state.available ? '可结算' : c.state.missingCount ? `未开通（还缺 ${c.state.missing.join('、')}）` : '未开通（未启用）' }}
-            </span>
-            <span v-else class="pay-tag is-warn">{{ c.state.unsupportedReason || '仅维护配置，暂不能结算' }}</span>
-            <span v-if="c.decryptError" class="pay-tag is-warn">配置解密失败，旧键回落中</span>
-          </div>
-          <p class="pay-desc">{{ c.description || '（无描述）' }}</p>
-          <p class="pay-tags">
-            <span>{{ c.channel_label }}</span>
-            <span>{{ c.checkout_label }}</span>
-            <span>{{ c.enabled ? '已启用' : '未启用' }}</span>
-            <span>排序权重 {{ c.sort_order }}</span>
-            <span>商户参数 {{ c.configEntries.length }} 项</span>
-            <span v-if="c.updated_at">更新 {{ c.updated_at }}</span>
-          </p>
-        </div>
-        <div class="pay-channel__ops">
-          <Switch :model-value="c.enabled" :disabled="busyChannel === c.channel"
-            :aria-label="`${c.name}启用开关`" @update:model-value="toggleChannel(c, $event === true)" />
-          <Button variant="ghost" size="sm" :disabled="i === 0 || !!busyChannel" aria-label="上移" @click="moveChannel(i, -1)"><ChevronUp /></Button>
-          <Button variant="ghost" size="sm" :disabled="i === channelList.length - 1 || !!busyChannel" aria-label="下移" @click="moveChannel(i, 1)"><ChevronDown /></Button>
-          <Button variant="outline" size="sm" @click="openEdit(c)"><Pencil />编辑</Button>
-          <Button variant="ghost" size="sm" :disabled="busyChannel === c.channel" @click="deleteChannel(c)"><Trash2 />删除</Button>
-        </div>
-      </div>
-    </section>
-
-    <section class="pay-card">
-      <header class="pay-card__head">
-        <div class="pay-card__title">
-          <h2>支付通用</h2>
+          <h2>通用配置</h2>
           <span class="pay-tag" :class="manualEnabled ? 'is-ok' : ''">手工开通{{ manualEnabled ? '开' : '关' }}</span>
           <span v-if="generalDirty.length" class="pay-dirty">{{ generalDirty.length }} 项未保存</span>
         </div>
@@ -479,7 +517,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </div>
         <div class="pay-control">
           <Switch v-if="item.type === 'boolean'" :id="`pay-${item.key}`" :model-value="drafts[item.key] === true" :aria-label="item.label" @update:model-value="drafts[item.key] = $event" />
-          <PasswordInput v-else-if="item.type === 'secret'" :id="`pay-${item.key}`" v-model="drafts[item.key]" autocomplete="new-password"
+          <Input v-else-if="item.type === 'secret'" type="text" :id="`pay-${item.key}`" v-model="drafts[item.key]" autocomplete="off"
             :placeholder="item.decryptError ? '无法解密，请重新填写' : item.configured ? `已配置 ${item.value}，留空不改` : '未配置，填写后加密保存'" />
           <Input v-else :id="`pay-${item.key}`" v-model="drafts[item.key]" :placeholder="item.placeholder ?? undefined" />
           <Button v-if="item.hasDbValue" variant="ghost" size="sm" class="pay-reset" :disabled="resetting === item.key" @click="resetItem(item)">
@@ -489,9 +527,90 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </div>
       <footer class="pay-card__foot">
         <Button :disabled="saving === 'general' || !generalDirty.length" @click="saveGeneral">
-          <Loader2 v-if="saving === 'general'" class="animate-spin" /><Save v-else />保存支付通用并生效
+          <Loader2 v-if="saving === 'general'" class="animate-spin" /><Save v-else />保存通用配置并生效
         </Button>
       </footer>
+    </section>
+
+    <section class="pay-card">
+      <header class="pay-card__head">
+        <div class="pay-card__title">
+          <h2>支付渠道</h2>
+          <span class="pay-tag">{{ channelList.length }} 个</span>
+        </div>
+        <p class="pay-desc">拖拽左侧手柄调整顺序，松手即保存；启停即时保存，其余点编辑修改。</p>
+      </header>
+      <div v-if="!channelList.length" class="pay-empty">暂无渠道，点「新增渠道」添加。</div>
+      <div v-else class="pay-table-wrap">
+        <table class="pay-table">
+          <thead>
+            <tr><th class="pay-th-sort">排序</th><th>渠道</th><th class="pay-th-checkout">结算方式</th><th class="pay-th-enable">启用</th><th class="pay-th-ops">操作</th></tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="(c, i) in channelList"
+              :key="c.channel"
+              :draggable="dragArmed === i"
+              :class="{ 'is-dragging': dragIndex === i, 'is-drag-over': dragOverIndex === i && dragIndex !== i }"
+              @dragstart="onDragStart(i, $event)"
+              @dragover="onDragOver(i, $event)"
+              @drop.prevent="onDrop(i)"
+              @dragend="onDragEnd"
+            >
+              <td>
+                <button
+                  type="button"
+                  class="pay-drag"
+                  :disabled="sorting"
+                  :aria-label="`拖拽调整${c.name}顺序，也可用上下方向键`"
+                  title="拖拽排序"
+                  @pointerdown="dragArmed = i"
+                  @pointerup="dragArmed = -1"
+                  @keydown.up.prevent="moveByKeyboard(i, -1)"
+                  @keydown.down.prevent="moveByKeyboard(i, 1)"
+                ><GripVertical /></button>
+              </td>
+              <td>
+        <div class="pay-channel__main">
+          <div class="pay-channel__title">
+            <strong>{{ c.name }}</strong>
+            <span class="pay-tag" :class="c.enabled ? 'is-ok' : ''">{{ c.enabled ? '已启用' : '未启用' }}</span>
+            <span v-if="!c.state.hasAdapter" class="pay-tag">无适配器</span>
+            <span v-else-if="!c.state.checkoutSupported" class="pay-tag is-warn">尚未接通</span>
+            <span v-else class="pay-tag is-ok">已接通</span>
+            <span v-if="c.state.missingCount" class="pay-tag is-warn">缺 {{ c.state.missingCount }} 项：{{ c.state.missing.join('、') }}</span>
+            <span v-else-if="c.state.checkoutSupported" class="pay-tag is-ok">必填参数齐全</span>
+            <span v-if="c.decryptError" class="pay-tag is-warn">商户参数解密失败（已回落旧配置）</span>
+          </div>
+          <p v-if="c.description" class="pay-desc">{{ c.description }}</p>
+          <p class="pay-desc">{{ usableNote(c) }}</p>
+          <p v-if="notifyUrl(c)" class="pay-desc pay-notify">
+            回调地址：<span class="pay-mono">{{ notifyUrl(c) }}</span>
+            <Button variant="ghost" size="sm" aria-label="复制回调地址" @click="copyText(notifyUrl(c))"><Copy /></Button>
+          </p>
+        </div>
+              </td>
+              <td>
+                <p class="pay-checkout">{{ c.checkout_label || '未设置结算方式' }}</p>
+                <p class="pay-desc">已填参数：{{ filledLabels(c).length ? filledLabels(c).join('、') : '暂未填写' }}</p>
+              </td>
+              <td>
+                <span class="pay-enable">
+                  <Switch :model-value="c.enabled" :disabled="busyChannel === c.channel"
+                    :aria-label="`${c.name}启用开关`" @update:model-value="toggleChannel(c, $event === true)" />
+                  <span>{{ c.enabled ? '启用' : '停用' }}</span>
+                </span>
+              </td>
+              <td>
+                <div class="pay-channel__ops">
+                  <Button variant="ghost" size="sm" @click="openEdit(c)"><Pencil />编辑</Button>
+                  <Button variant="ghost" size="sm" class="pay-danger" :disabled="busyChannel === c.channel" @click="deleteChannel(c)"><Trash2 />删除</Button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <div v-if="formOpen" class="pay-mask" @click.self="formOpen = false">
@@ -502,7 +621,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </header>
         <div class="pay-form">
           <label class="pay-field"><span>渠道名称 *</span><Input v-model="form.name" placeholder="如 微信支付" /></label>
-          <label class="pay-field"><span>描述</span><Input v-model="form.description" placeholder="给自己看的备注" /></label>
           <label class="pay-field">
             <span>渠道类型 *</span>
             <select v-model="form.channel_type" class="pay-select" aria-label="渠道类型" @change="onChannelTypeChange">
@@ -514,6 +632,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <Input v-if="form.channel_type === '__custom'" v-model="form.custom_channel_type" placeholder="填写英文标识" aria-label="自定义渠道标识" />
             <small>切换渠道类型会重置结算方式为该渠道已接通的默认项。</small>
           </label>
+          <label class="pay-field"><span>描述</span><Input v-model="form.description" placeholder="给自己看的备注" /></label>
           <label class="pay-field">
             <span>结算方式 *</span>
             <select v-model="form.checkout_kind" class="pay-select" aria-label="结算方式" :disabled="!effectiveChannelType">
@@ -534,21 +653,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <label class="pay-radio"><input v-model="form.enabled" type="radio" :value="false" />禁用</label>
             </div>
           </div>
-          <label class="pay-field"><span>排序</span><Input v-model.number="form.sort_order" type="number" /></label>
         </div>
         <div class="pay-config-head">
           <h3>渠道配置</h3>
           <div class="pay-tabs">
-            <Button v-if="selectedTemplate" variant="outline" size="sm" @click="applyTemplate(selectedTemplate)">
-              填充{{ selectedTemplate.channelLabel }}模板
-            </Button>
             <Button variant="outline" size="sm" :class="{ 'is-active': configTab === 'kv' }" @click="switchConfigTab('kv')">表单模式</Button>
             <Button variant="outline" size="sm" :class="{ 'is-active': configTab === 'json' }" @click="switchConfigTab('json')">JSON模式</Button>
           </div>
         </div>
         <p v-if="!effectiveChannelType" class="pay-empty">请先选择渠道类型，再填写渠道配置。</p>
         <template v-else>
-        <p class="pay-desc">模板由渠道类型决定，键按字母序、地址预填官方默认、密钥留空，只补缺少的、已填写不覆盖。参数整段加密保存；密钥回显掩码，留掩码不改、删行清空。</p>
+        <p class="pay-desc">参数整段加密保存；密钥回显掩码，留掩码不改、删行清空。</p>
         <p v-if="selectedCheckout && missingRequiredLabels.length" class="pay-err">
           按「{{ selectedCheckout.label }}」还缺必填：{{ missingRequiredLabels.join('、') }}。填齐并启用后收银台才能用这个渠道收款。
         </p>
@@ -560,17 +675,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <em v-if="selectedCheckout?.requiredFields.includes(row.key.trim())">必填</em>
               <em v-else-if="selectedCheckout?.optionalFields.includes(row.key.trim())">可选</em>
             </span>
-            <Input v-model="row.key" placeholder="参数标识" aria-label="参数标识" />
-            <select v-if="row.key.trim() === 'mode'" v-model="row.value" class="pay-select" aria-label="接入方式">
+            <Input v-if="configRowLabel(row) === '自定义参数' || !row.key.trim()" v-model="row.key" placeholder="参数标识（自定义参数填英文键）" aria-label="参数标识" />
+            <select v-if="rowInputType(row) === 'select'" v-model="row.value" class="pay-select" aria-label="接入方式">
               <option value="official">官方支付</option>
               <option value="face_to_face">当面付</option>
             </select>
-            <div v-else-if="typeof row.value === 'boolean'" class="pay-switch-row">
-              <Switch :model-value="row.value" :aria-label="configRowLabel(row)" @update:model-value="row.value = $event === true" />
-              <span>{{ row.value ? '开' : '关' }}</span>
+            <div v-else-if="rowInputType(row) === 'switch'" class="pay-switch-row">
+              <Switch :model-value="row.value === true" :aria-label="configRowLabel(row)" @update:model-value="row.value = $event === true" />
+              <span>{{ row.value === true ? '开' : '关' }}</span>
             </div>
-            <PasswordInput v-else-if="isSecretKey(row.key)" v-model="row.value" autocomplete="new-password" placeholder="填写密钥（掩码表示保留原值）" :aria-label="configRowLabel(row)" />
-            <Input v-else v-model="row.value" :placeholder="`填写${configRowLabel(row)}`" :aria-label="configRowLabel(row)" />
+            <textarea v-else-if="rowInputType(row) === 'textarea'" v-model="row.value" class="pay-textarea" :rows="rowFieldMeta(row)?.rows ?? 4" spellcheck="false" autocomplete="off" :placeholder="rowFieldMeta(row)?.placeholder ?? `请输入${configRowLabel(row)}`" :aria-label="configRowLabel(row)" />
+            <Input v-else v-model="row.value" type="text" :maxlength="rowFieldMeta(row)?.maxlength ?? undefined" autocomplete="off" :placeholder="rowFieldMeta(row)?.placeholder ?? `请输入${configRowLabel(row)}`" :aria-label="configRowLabel(row)" />
             <Button variant="ghost" size="sm" aria-label="删除该行" @click="configRows.splice(i, 1)"><Trash2 /></Button>
           </div>
           <Button variant="outline" size="sm" @click="configRows.push({ key: '', value: '' })"><Plus />添加参数</Button>
@@ -642,7 +757,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .pay-control { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
 .pay-reset { align-self: flex-end; }
 .pay-mask { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; background: rgba(0,0,0,.55); }
-.pay-dialog { width: min(960px, 100%); max-height: 92svh; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--adm-line5, #232a35); border-radius: 16px; background: var(--adm-surface, #0d1015); }
+.pay-dialog { width: min(720px, 100%); max-height: 92svh; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--adm-line5, #232a35); border-radius: 16px; background: var(--adm-surface, #0d1015); }
 .pay-dialog__head { display: flex; align-items: center; justify-content: space-between; }
 .pay-dialog__head h2 { margin: 0; font-size: 17px; color: var(--adm-ink, #ebf0f5); }
 .pay-reason { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--adm-ink-muted, #a3adbb); }
@@ -651,7 +766,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .pay-diff code { font-family: var(--font-mono); font-size: 11px; }
 .pay-dialog__foot { display: flex; justify-content: flex-end; gap: 10px; }
 @media (max-width: 1100px) { .pay-row { grid-template-columns: 1fr; } }
-@media (max-width: 720px) { .pay-form { grid-template-columns: 1fr; } .pay-kv__row { grid-template-columns: 1fr auto; } .pay-mask { padding: 10px; } }
+@media (max-width: 720px) { .pay-mask { padding: 10px; } }
 
 .pay-tag.is-warn { color: var(--adm-accent-soft-ink, #ff8a76); border-color: rgba(255,138,118,.35); }
 .pay-empty { padding: 20px; border-top: 1px solid var(--adm-line5, #232a35); color: var(--adm-ink-dim3, #67717f); font-size: 13px; }
@@ -659,7 +774,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .pay-channel__main { min-width: 0; flex: 1 1 420px; }
 .pay-channel__title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--adm-ink, #ebf0f5); }
 .pay-channel__ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.pay-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px 18px; }
+.pay-form { display: grid; grid-template-columns: 1fr; gap: 14px; }
 .pay-field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--adm-ink-muted, #a3adbb); min-width: 0; }
 .pay-field--wide { grid-column: 1 / -1; }
 .pay-field small { color: var(--adm-ink-dim4, #5c6572); font-size: 11.5px; }
@@ -669,11 +784,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .pay-tabs { display: flex; gap: 8px; }
 .pay-tabs .is-active { border-color: var(--adm-accent, #ff4d2e); color: var(--adm-accent, #ff4d2e); }
 .pay-kv { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-.pay-kv__row { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 200px) minmax(0, 1fr) auto; gap: 8px; width: 100%; align-items: center; }
+.pay-kv__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; width: 100%; align-items: center; }
+.pay-kv__label { grid-column: 1 / -1; }
 .pay-kv__label { font-size: 12.5px; color: var(--adm-ink-muted, #a3adbb); }
 .pay-kv__label em { font-style: normal; margin-left: 6px; font-size: 11px; color: var(--adm-accent, #ff4d2e); }
 .pay-select { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; border: 1px solid var(--adm-line5, #232a35); border-radius: 8px; background: transparent; color: var(--adm-ink, #ebf0f5); font-size: 14px; }
 .pay-select option { color: #111; }
 .pay-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .pay-textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--adm-line5, #232a35); border-radius: 8px; background: transparent; color: var(--adm-ink, #ebf0f5); font-family: var(--font-mono); font-size: 12px; }
+.pay-enable { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--adm-ink-dim3, #67717f); }
+.pay-table-wrap { overflow-x: auto; }
+.pay-table { width: 100%; min-width: 820px; border-collapse: collapse; text-align: left; }
+.pay-table th { padding: 8px 12px 8px 0; border-top: 1px solid var(--adm-line5, #232a35); font-size: 12px; font-weight: 500; color: var(--adm-ink-dim3, #67717f); }
+.pay-table th:first-child, .pay-table td:first-child { padding-left: 20px; }
+.pay-table th:last-child, .pay-table td:last-child { padding-right: 20px; }
+.pay-table td { padding: 12px 12px 12px 0; border-top: 1px solid var(--adm-line5, #232a35); vertical-align: top; }
+.pay-th-sort { width: 52px; } .pay-th-checkout { width: 240px; } .pay-th-enable { width: 92px; } .pay-th-ops { width: 150px; }
+.pay-table tr.is-dragging { opacity: .5; } .pay-table tr.is-drag-over td { background: rgba(255,255,255,.04); }
+.pay-drag { display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--adm-ink-dim3, #67717f); cursor: grab; }
+.pay-drag:active { cursor: grabbing; } .pay-drag:hover { background: rgba(255,255,255,.06); } .pay-drag:disabled { cursor: not-allowed; opacity: .4; }
+.pay-drag svg { width: 16px; height: 16px; }
+.pay-checkout { margin: 0; font-size: 13px; color: var(--adm-ink, #ebf0f5); }
+.pay-danger { color: var(--adm-accent-soft-ink, #ff8a76); }
+.pay-notify { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pay-mono { font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
+.pay-tabs .is-active { background: rgba(255,77,46,.1); }
 </style>
