@@ -4,7 +4,7 @@ import { savePaymentChannelConfig } from '../../../utils/payment-channel-config'
 
 /**
  * 支付渠道配置表保存（PUT /api/admin/payment/channels，管理员鉴权）。
- * body: { channel, values: { 表单字段 }, reason?: string }，channel 为任意 channel_type。
+ * body: { channel_type, values: { 表单字段 }, reason?: string }。
  * values 含 channel_type（改名）/name/description/checkout_kind/enabled/status/
  * sort_order/config（键值对象，全量替换）/extra，或平铺商户参数字段；
  * 敏感项传空/掩码 = 保留原值，null = 清空/删键。后端全量校验、整段加密落表、
@@ -13,8 +13,9 @@ import { savePaymentChannelConfig } from '../../../utils/payment-channel-config'
  */
 export default defineEventHandler(async (event) => {
   requireAdmin(event)
-  const body = await readBody<{ channel?: unknown, channel_type?: unknown, values?: unknown, reason?: unknown }>(event)
-  const channel = String((body as any)?.channel ?? (body as any)?.channel_type ?? '')
+  const body = await readBody<Record<string, unknown>>(event)
+  // 请求键统一 channel_type，旧 channelType/channel 写法兼容读入
+  const channel = String(body?.channel_type ?? body?.channelType ?? body?.channel ?? '')
   if (!channel.trim())
     throw createError({ statusCode: 400, message: '渠道标识必填' })
   if (!body?.values || typeof body.values !== 'object' || Array.isArray(body.values))
@@ -23,7 +24,7 @@ export default defineEventHandler(async (event) => {
   const actor = `${sessionUsername(event) ?? 'admin'}${reason ? `（${reason}）` : ''}`
   const values = body.values as Record<string, unknown>
   const { changed } = savePaymentChannelConfig(channel, values, actor, undefined, {
-    configMode: 'config' in values ? 'replace' : 'merge',
+    config_mode: 'config' in values ? 'replace' : 'merge',
   })
   return { ...adminPaymentChannelsView(), changed }
 })

@@ -26,6 +26,9 @@ const emits = defineEmits<{ 'openChange': [open: boolean]; 'update:open': [open:
 const delegatedProps = reactiveOmit(props, 'class')
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits)
+/* Portal 到 body 后脱离 [data-admin]，把后台主题带到弹窗根节点，亮系不再是暗弹窗 */
+const admThemeCookie = useCookie<'dark' | 'light'>('adm_theme', { default: () => 'dark', sameSite: 'lax' })
+const admTheme = computed<'dark' | 'light'>(() => (admThemeCookie.value === 'light' ? 'light' : 'dark'))
 </script>
 
 <template>
@@ -33,6 +36,8 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     <DialogOverlay />
     <DialogContent
       data-slot="dialog-content"
+      data-admin
+      :data-adm-theme="admTheme"
       v-bind="{ ...$attrs, ...forwarded }"
       :class="cn('ui-overlay-scope bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 ring-foreground/10 grid max-w-[calc(100%-2rem)] gap-6 rounded-xl p-6 text-sm ring-1 duration-100 sm:max-w-md fixed z-50 w-full outline-none', props.class)"
     >
@@ -72,4 +77,6 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
   outline: none;
 }
 .ui-overlay-scope[data-slot='dialog-content']:focus-visible { outline: none; }
+.ui-overlay-scope[data-slot='dialog-content'][data-adm-theme='light'] { color-scheme: light; }
+.ui-overlay-scope[data-slot='dialog-content'][data-adm-theme='dark'] { color-scheme: dark; }
 </style>

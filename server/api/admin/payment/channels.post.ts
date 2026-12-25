@@ -11,8 +11,9 @@ import { savePaymentChannelConfig } from '../../../utils/payment-channel-config'
  */
 export default defineEventHandler(async (event) => {
   requireAdmin(event)
-  const body = await readBody<{ channel_type?: unknown, channel?: unknown, values?: unknown, reason?: unknown }>(event)
-  const channel = String(body?.channel_type ?? body?.channel ?? '')
+  const body = await readBody<Record<string, unknown>>(event)
+  // 请求键统一 channel_type，旧 channelType/channel 写法兼容读入
+  const channel = String(body?.channel_type ?? body?.channelType ?? body?.channel ?? '')
   if (!channel.trim())
     throw createError({ statusCode: 400, message: '渠道标识必填：微信填 wechat、支付宝填 alipay，其他平台填英文标识' })
   if (!body?.values || typeof body.values !== 'object' || Array.isArray(body.values))
@@ -21,6 +22,6 @@ export default defineEventHandler(async (event) => {
   const actor = `${sessionUsername(event) ?? 'admin'}${reason ? `（${reason}）` : ''}`
   const values = { ...(body.values as Record<string, unknown>) }
   if (!Object.keys(values).length) values.name = channel
-  const { changed } = savePaymentChannelConfig(channel, values, actor, undefined, { createOnly: true })
+  const { changed } = savePaymentChannelConfig(channel, values, actor, undefined, { create_only: true })
   return { ...adminPaymentChannelsView(), changed }
 })

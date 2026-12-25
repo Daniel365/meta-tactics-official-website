@@ -25,6 +25,9 @@ const emits = defineEmits<{ 'openChange': [open: boolean]; 'update:open': [open:
 const delegatedProps = reactiveOmit(props, 'class', 'size')
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits)
+/* Portal 到 body 后脱离 [data-admin]，把后台主题带到弹窗根节点，亮系不再是暗弹窗 */
+const admThemeCookie = useCookie<'dark' | 'light'>('adm_theme', { default: () => 'dark', sameSite: 'lax' })
+const admTheme = computed<'dark' | 'light'>(() => (admThemeCookie.value === 'light' ? 'light' : 'dark'))
 </script>
 
 <template>
@@ -35,6 +38,8 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     />
     <AlertDialogContent
       data-slot="alert-dialog-content"
+      data-admin
+      :data-adm-theme="admTheme"
       :data-size="size"
       v-bind="{ ...$attrs, ...forwarded }"
       :class="
@@ -75,4 +80,9 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
   box-shadow: 0 40px 120px -40px rgba(0, 0, 0, 0.95);
   outline: none;
 }
+</style>
+
+<style>
+.ui-overlay-scope[data-slot='alert-dialog-content'][data-adm-theme='light'] { color-scheme: light; }
+.ui-overlay-scope[data-slot='alert-dialog-content'][data-adm-theme='dark'] { color-scheme: dark; }
 </style>

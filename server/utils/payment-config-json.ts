@@ -3,7 +3,12 @@
  * 结构 {version, app_code, channels, general}；channels 为通用 map，键是任意
  * channel_type（不锁 wechat/alipay），每渠道含 enabled/name/description/
  * checkout_kind/sort_order/config/extra，历史渠道另平铺字段兼容旧结构，
- * 导入也接受旧平铺写法（channels.wechat.app_id 等）。
+ * 导入也接受旧平铺写法（channels.wechat.app_id 等）与历史 camelCase 键
+ * （appId/checkoutKind/appCode 等，归一化为下划线落库）；导出只出 snake_case。
+ * 微信 API Base 地址已删除：导入旧键 api_base/apiBase 直接剥离、不回写。
+ * 支付键三端 canonical（cert_serial_no / platform_cert_serial_no /
+ * alipay_public_key）：导入旧键 cert_serial/platform_serial/public_key 及
+ * camelCase 别名归一化，导出只出 canonical（config 与平铺字段同值）。
  * 导出密钥一律掩码 ********，绝不明文；导入白名单校验、掩码/空保留原密钥、
  * 预览 diff 后确认。渠道项写 payment_channel_configs 专用表
  * （整段加密 + 审计 + 热生效），通用项仍走配置中心 updateConfig。
@@ -11,9 +16,11 @@
 import { CONFIG_DEFS, cfgValue, updateConfig } from './config'
 import {
   getPaymentChannelConfig,
+  isRemovedConfigField,
   isSecretConfigField,
   listPaymentChannelConfigs,
   normalizeChannelType,
+  normalizeConfigFieldKey,
   paymentCheckoutLabel,
   paymentConfigFieldLabel,
   savePaymentChannelConfig,
@@ -28,9 +35,13 @@ const GENERAL_MAP: Record<string, string> = {
   'general.manual_enabled': 'payment.manual_enabled',
   'general.manual_hint': 'payment.manual_hint',
   'general.event_secret': 'payment.event_secret',
+  // 历史 camelCase 写法兼容读入，导出只出下划线
+  'general.manualEnabled': 'payment.manual_enabled',
+  'general.manualHint': 'payment.manual_hint',
+  'general.eventSecret': 'payment.event_secret',
 }
+const GENERAL_EXPORT_KEYS = ['manual_enabled', 'manual_hint', 'event_secret'] as const
 const DEF_BY_KEY = new Map(CONFIG_DEFS.map((d) => [d.key, d]))
-const RESERVED_CHANNEL_KEYS = ['enabled', 'status', 'name', 'description', 'checkout_kind', 'sort_order', 'config', 'extra']
 
 export function exportPaymentConfigJson() {
   const channels: Record<string, any> = {}
@@ -44,8 +55,8 @@ export function exportPaymentConfigJson() {
       enabled: view.enabled,
       name: view.name,
       description: view.description,
-      checkout_kind: view.checkoutKind,
-      sort_order: view.sortOrder,
+      checkout_kind: view.checkout_kind,
+      sort_order: view.sort_order,
       config,
       extra: view.extra,
       // 历史渠道平铺字段兼容旧结构（与 config 同值，密钥同样掩码）
@@ -53,9 +64,10 @@ export function exportPaymentConfigJson() {
     }
   }
   const general: Record<string, unknown> = {}
-  for (const [path, key] of Object.entries(GENERAL_MAP)) {
+  for (const field of GENERAL_EXPORT_KEYS) {
+    const key = GENERAL_MAP[`general.${field}`]!
     const value = cfgValue(key)
-    general[path.split('.')[1]!] = DEF_BY_KEY.get(key)?.type === 'secret'
+    general[field] = DEF_BY_KEY.get(key)?.type === 'secret'
       ? (String(value) !== '' ? MASK : '')
       : value
   }
@@ -93,15 +105,16 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
   const root = data as Record<string, unknown>
   if (root.version !== PAYMENT_JSON_VERSION)
     throw createError({ statusCode: 400, message: `version 必须是 ${PAYMENT_JSON_VERSION}` })
-  if (root.app_code !== PAYMENT_APP_CODE) {
+  const rootAppCode = root.app_code ?? root.appCode
+  if (rootAppCode !== PAYMENT_APP_CODE) {
     throw createError({
       statusCode: 400,
-      message: `app_code 必须是 ${PAYMENT_APP_CODE}（收到 ${JSON.stringify(root.app_code)}），拒绝串项目导入`,
+      message: `app_code 必须是 ${PAYMENT_APP_CODE}（收到 ${JSON.stringify(rootAppCode)}），拒绝串项目导入`,
     })
   }
   const unknown: string[] = []
   for (const k of Object.keys(root))
-    if (!['version', 'app_code', 'channels', 'general'].includes(k)) unknown.push(k)
+    if (!['version', 'app_code', 'appCode', 'channels', 'general'].includes(k)) unknown.push(k)
 
   const entries: Entry[] = []
   const pushEntry = (e: Entry) => {
@@ -121,13 +134,13 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
         throw createError({ statusCode: 400, message: `channels.${channel} 必须是对象` })
       const obj = channelObj as Record<string, unknown>
       const view = getPaymentChannelConfig(channel)
-      const channelLabel = view?.name ?? channel
+      const channel_label = view?.name ?? channel
 
       const metaEntry = (field: string, label: string, current: unknown, next: unknown) => {
         const unchanged = JSON.stringify(current ?? null) === JSON.stringify(next ?? null)
         pushEntry({
           key: `payment.${channel}.${field}`,
-          label: `${channelLabel} ${label}`,
+          label: `${channel_label} ${label}`,
           secret: false,
           action: unchanged ? 'unchanged' : 'update',
           current: current === undefined || current === '' ? '（空）' : String(
@@ -140,11 +153,19 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
           field,
         })
       }
-      const configEntry = (field: string, raw: unknown) => {
-        if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(field)) {
-          unknown.push(`channels.${channel}.${field}`)
+      const seenCanonicalFields = new Set<string>()
+      const configEntry = (fieldRaw: string, raw: unknown) => {
+        // 已删除的微信 API Base 地址旧键直接剥离，不进预览 diff、不回写
+        if (isRemovedConfigField(fieldRaw)) return
+        if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(fieldRaw)) {
+          unknown.push(`channels.${channel}.${fieldRaw}`)
           return
         }
+        // 历史 camelCase 归一化为下划线，预览/落库/导出只见 snake_case；
+        // 同字段规范键与别名同现时规范键优先
+        const field = normalizeConfigFieldKey(fieldRaw)
+        if (fieldRaw !== field && seenCanonicalFields.has(field)) return
+        if (fieldRaw === field) seenCanonicalFields.add(field)
         const secret = isSecretConfigField(channel, field)
         const def = DEF_BY_KEY.get(`payment.${channel}.${field}`)
         const current = view?.config[field]
@@ -185,8 +206,16 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
         })
       }
 
-      for (const [k, v] of Object.entries(obj)) {
-        if (k === 'enabled') metaEntry('enabled', '启用开关', view?.enabled ?? false, parseBool(v, `channels.${channel}.enabled`))
+      for (const [kRaw, v] of Object.entries(obj)) {
+        const k = kRaw === 'checkoutKind' ? 'checkout_kind'
+          : kRaw === 'sortOrder' ? 'sort_order' : kRaw
+        if (kRaw === 'channelType' || kRaw === 'channel_type') {
+          if (String(v ?? '') !== channel)
+            throw createError({ statusCode: 400, message: `channels.${channel}.channel_type 与渠道键不一致` })
+        } else if (kRaw === 'appCode' || kRaw === 'app_code') {
+          if (String(v ?? '') !== PAYMENT_APP_CODE)
+            throw createError({ statusCode: 400, message: `channels.${channel}.app_code 必须是 ${PAYMENT_APP_CODE}` })
+        } else if (k === 'enabled') metaEntry('enabled', '启用开关', view?.enabled ?? false, parseBool(v, `channels.${channel}.enabled`))
         else if (k === 'status') {
           const n = v === 1 || v === '1' ? 1 : v === 0 || v === '0' ? 0 : NaN
           if (Number.isNaN(n)) throw createError({ statusCode: 400, message: `channels.${channel}.status 必须是 0 或 1` })
@@ -194,13 +223,13 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
         } else if (k === 'name' || k === 'description' || k === 'checkout_kind') {
           if (typeof v !== 'string')
             throw createError({ statusCode: 400, message: `channels.${channel}.${k} 必须是字符串` })
-          const current = k === 'name' ? view?.name : k === 'description' ? view?.description : view?.checkoutKind
+          const current = k === 'name' ? view?.name : k === 'description' ? view?.description : view?.checkout_kind
           const metaLabel = k === 'name' ? '渠道名称' : k === 'description' ? '渠道说明' : '结算方式'
           // 结算方式预览显示人话名，落库仍是原值
           if (k === 'checkout_kind') {
             const unchanged = (current ?? '') === v.trim()
             pushEntry({
-              key: `payment.${channel}.checkout_kind`, label: `${channelLabel} ${metaLabel}`,
+              key: `payment.${channel}.checkout_kind`, label: `${channel_label} ${metaLabel}`,
               secret: false, action: unchanged ? 'unchanged' : 'update',
               current: paymentCheckoutLabel(channel, current ?? ''),
               next: paymentCheckoutLabel(channel, v.trim()),
@@ -211,7 +240,7 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
           const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN
           if (!Number.isInteger(n))
             throw createError({ statusCode: 400, message: `channels.${channel}.sort_order 必须是整数` })
-          metaEntry('sort_order', '排序权重', view?.sortOrder ?? 0, n)
+          metaEntry('sort_order', '排序权重', view?.sort_order ?? 0, n)
         } else if (k === 'extra') {
           if (!v || typeof v !== 'object' || Array.isArray(v))
             throw createError({ statusCode: 400, message: `channels.${channel}.extra 必须是 JSON 对象` })
@@ -237,6 +266,7 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
       const path = `general.${k}`
       const key = GENERAL_MAP[path]
       if (!key) { unknown.push(path); continue }
+      const field = key.replace('payment.', '')
       const def = DEF_BY_KEY.get(key)!
       const secret = def.type === 'secret'
       const current = cfgValue(key)
@@ -250,7 +280,7 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
           current: String(current) !== '' ? '已配置（掩码）' : '未配置',
           next: keep ? '保留原密钥' : '将更新密钥',
           value: keep ? undefined : raw,
-          kind: 'general', field: k,
+          kind: 'general', field,
         })
         continue
       }
@@ -263,7 +293,7 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
         action: value === current ? 'unchanged' : 'update',
         current: String(current) === '' ? '（空）' : String(current),
         next: String(value) === '' ? '（空）' : String(value),
-        value, kind: 'general', field: k,
+        value, kind: 'general', field,
       })
     }
   }
@@ -317,7 +347,7 @@ export function importPaymentConfigJson(data: unknown, reason: unknown, actor: s
   }
   const appliedSet = new Set<string>()
   for (const [channel, values] of channelValues) {
-    const { changed } = savePaymentChannelConfig(channel, values, actorWithReason, undefined, { configMode: 'merge' })
+    const { changed } = savePaymentChannelConfig(channel, values, actorWithReason, undefined, { config_mode: 'merge' })
     for (const k of changed) appliedSet.add(k)
   }
   if (Object.keys(generalValues).length)

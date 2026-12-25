@@ -9,10 +9,10 @@ import { deletePaymentChannelConfig } from '../../../utils/payment-channel-confi
 export default defineEventHandler(async (event) => {
   requireAdmin(event)
   const q = getQuery(event)
-  const body = await readBody<{ channel?: unknown, channel_type?: unknown }>(event).catch(() => null)
-  const channel = String(q.channel ?? q.channel_type ?? body?.channel ?? body?.channel_type ?? '')
+  const body = await readBody<Record<string, unknown>>(event).catch(() => null)
+  const channel = String(q.channel_type ?? q.channelType ?? q.channel ?? body?.channel_type ?? body?.channelType ?? body?.channel ?? '')
   if (!channel.trim())
-    throw createError({ statusCode: 400, message: 'channel 必填' })
+    throw createError({ statusCode: 400, message: 'channel_type 必填' })
   const { deleted } = deletePaymentChannelConfig(channel, sessionUsername(event) ?? 'admin')
   if (!deleted)
     throw createError({ statusCode: 404, message: `渠道 ${channel} 不存在` })

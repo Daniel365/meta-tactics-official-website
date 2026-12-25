@@ -245,9 +245,9 @@ export const CONFIG_DEFS: ConfigDef[] = [
   { key: 'payment.wechat.mch_id', group: 'payment', label: '微信商户号', type: 'string', description: '官网独立商户号。', defaultValue: '', allowEmpty: true, maxLength: 100 },
   { key: 'payment.wechat.api_v3_key', group: 'payment', label: 'API v3 Key', type: 'secret', description: '回调解密密钥，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 500 },
   { key: 'payment.wechat.private_key', group: 'payment', label: '商户私钥', type: 'secret', description: '商户 API 私钥 PEM，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
-  { key: 'payment.wechat.cert_serial', group: 'payment', label: '商户证书序列号', type: 'string', description: '商户接口证书序列号，请求签名时使用。', defaultValue: '', allowEmpty: true, maxLength: 200 },
+  { key: 'payment.wechat.cert_serial_no', group: 'payment', label: '商户证书序列号', type: 'string', description: '商户接口证书序列号，请求签名时使用。', defaultValue: '', allowEmpty: true, maxLength: 200 },
   { key: 'payment.wechat.platform_public_key', group: 'payment', label: '平台公钥证书', type: 'secret', description: '微信支付公钥 PEM（回调与应答验签用，新商户「微信支付公钥」模式）。缺它渠道不算可用。加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
-  { key: 'payment.wechat.platform_serial', group: 'payment', label: '微信平台公钥 ID（可选）', type: 'string', description: '填了则微信回调的平台公钥编号必须与它一致才履约；不填只验签。', defaultValue: '', allowEmpty: true, maxLength: 200 },
+  { key: 'payment.wechat.platform_cert_serial_no', group: 'payment', label: '微信平台公钥 ID（可选）', type: 'string', description: '填了则微信回调的平台公钥编号必须与它一致才履约；不填只验签。', defaultValue: '', allowEmpty: true, maxLength: 200 },
   { key: 'payment.wechat.notify_url', group: 'payment', label: '支付回调', type: 'url', description: '公网 HTTPS 地址，指向本站 /api/paid/notify/wechat（例：https://你的域名/api/paid/notify/wechat）。缺它渠道不算可用。', defaultValue: '', allowEmpty: true, maxLength: 500, placeholder: 'https://example.com/api/paid/notify/wechat' },
   {
     key: 'payment.alipay.enabled', group: 'payment', label: '支付宝开关', type: 'boolean',
@@ -256,7 +256,7 @@ export const CONFIG_DEFS: ConfigDef[] = [
   },
   { key: 'payment.alipay.app_id', group: 'payment', label: '应用 App ID', type: 'string', description: '官网独立支付宝应用编号。', defaultValue: '', allowEmpty: true, maxLength: 100 },
   { key: 'payment.alipay.private_key', group: 'payment', label: '应用私钥', type: 'secret', description: '应用私钥，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
-  { key: 'payment.alipay.public_key', group: 'payment', label: '支付宝公钥', type: 'secret', description: '支付宝公钥（验签用），加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
+  { key: 'payment.alipay.alipay_public_key', group: 'payment', label: '支付宝公钥', type: 'secret', description: '支付宝公钥（验签用），加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
   { key: 'payment.alipay.notify_url', group: 'payment', label: '异步回调', type: 'url', description: '公网可达地址，指向本站 /api/paid/notify/alipay（例：https://你的域名/api/paid/notify/alipay）。缺它渠道不算可用。', defaultValue: '', allowEmpty: true, maxLength: 500, placeholder: 'https://example.com/api/paid/notify/alipay' },
   { key: 'payment.alipay.return_url', group: 'payment', label: '同步返回', type: 'url', description: '支付完成跳回的站点地址（例：https://你的域名/paid）。收银台会按当前付费页路径拼跳回地址，域名取这里；跳转不作履约依据。', defaultValue: '', allowEmpty: true, maxLength: 500, placeholder: 'https://example.com/paid' },
   { key: 'payment.alipay.seller_id', group: 'payment', label: '支付宝卖家编号（可选）', type: 'string', description: '填了则回调的卖家编号必须与它一致才履约；不填只验签与应用编号。', defaultValue: '', allowEmpty: true, maxLength: 100 },
@@ -462,11 +462,23 @@ type Resolved = {
   decryptError?: boolean
 }
 
+/**
+ * 支付键 canonical 对齐前的旧 config_entries 键：canonical 行不存在时才回落读旧行
+ * （入站别名兼容），保存只写 canonical / 渠道表，不再写旧键。
+ */
+const LEGACY_CONFIG_KEY_FALLBACK: Record<string, string> = {
+  'payment.wechat.cert_serial_no': 'payment.wechat.cert_serial',
+  'payment.wechat.platform_cert_serial_no': 'payment.wechat.platform_serial',
+  'payment.alipay.alipay_public_key': 'payment.alipay.public_key',
+}
+
 function resolveConfig(def: ConfigDef): Resolved {
   ensureConfigTables()
-  const row = useDb()
+  const queryRow = (key: string) => useDb()
     .prepare('SELECT key, value, is_secret, updated_by, updated_at FROM config_entries WHERE key = ?')
-    .get(def.key) as ConfigRow | undefined
+    .get(key) as ConfigRow | undefined
+  const legacyKey = LEGACY_CONFIG_KEY_FALLBACK[def.key]
+  const row = queryRow(def.key) ?? (legacyKey ? queryRow(legacyKey) : undefined)
   if (row) {
     if (def.type === 'secret') {
       const plain = decryptSecret(row.value)

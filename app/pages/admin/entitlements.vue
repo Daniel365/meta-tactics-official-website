@@ -79,10 +79,10 @@ async function reloadAll() { await Promise.all([refreshEnt(), refreshOrders(), r
 
     <div v-if="channels" class="ep-channels">
       <Badge v-for="c in channels.channels" :key="c.channel" variant="secondary">
-        {{ CHANNEL_LABEL[c.channel] }}：{{ c.available ? '已开通' : c.enabled ? `已开开关，缺 ${c.missingCount} 项商户参数` : '未开通（默认关）' }}
+        {{ CHANNEL_LABEL[c.channel] }}：{{ c.available ? '已开通' : c.enabled ? `已开开关，缺 ${c.missing_count} 项商户参数` : '未开通（默认关）' }}
       </Badge>
       <Badge variant="secondary">手工通道：{{ channels.manual.enabled ? '开' : '关' }}</Badge>
-      <Badge variant="secondary">事件密钥：{{ channels.eventSecretConfigured ? '已配置' : '未配置（事件入口拒绝履约）' }}</Badge>
+      <Badge variant="secondary">事件密钥：{{ channels.event_secret_configured ? '已配置' : '未配置（事件入口拒绝履约）' }}</Badge>
       <span class="ep-channels__hint">渠道与商户参数在「支付配置页」维护。</span>
     </div>
 

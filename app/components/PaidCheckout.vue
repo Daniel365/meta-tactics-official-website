@@ -17,14 +17,14 @@ type CheckoutOption = {
 }
 type ChannelState = {
   channel: string; name?: string; available: boolean
-  checkoutKind?: string; checkoutLabel?: string
-  presentation?: 'qr' | 'redirect' | null; presentationLabel?: string | null
-  checkoutSupported?: boolean
+  checkout_kind?: string; checkout_label?: string
+  presentation?: 'qr' | 'redirect' | null; presentation_label?: string | null
+  checkout_supported?: boolean
 }
 type OrderResp = {
   bizOrderNo: string; status: string; amountFen: number; subject: string
   expiresAt: string | null; channelSyncError?: string | null
-  payment?: { channel: string; checkoutLabel?: string; presentation?: 'qr' | 'redirect'; mode: 'qr' | 'redirect'; codeUrl?: string; redirectUrl?: string } | null
+  payment?: { channel: string; checkout_kind?: string; checkout_label?: string; presentation?: 'qr' | 'redirect'; mode: 'qr' | 'redirect'; code_url?: string; redirect_url?: string } | null
 }
 
 const props = defineProps<{ options: CheckoutOption[] }>()
@@ -42,15 +42,15 @@ const displayChannels = computed<ChannelState[]>(() =>
   available.value.length
     ? available.value
     : [
-        { channel: 'wechat', name: '微信支付', checkoutLabel: 'Native二维码', presentation: 'qr', presentationLabel: '扫码付款', available: false },
-        { channel: 'alipay', name: '支付宝', checkoutLabel: '官方支付', presentation: 'redirect', presentationLabel: '跳转付款', available: false },
+        { channel: 'wechat', name: '微信支付', checkout_label: 'Native二维码', presentation: 'qr', presentation_label: '扫码付款', available: false },
+        { channel: 'alipay', name: '支付宝', checkout_label: '官方支付', presentation: 'redirect', presentation_label: '跳转付款', available: false },
       ],
 )
 const channel = ref('wechat')
 const selectedChannel = computed(() => displayChannels.value.find((c) => c.channel === channel.value))
 const channelButtonLabel = (c: ChannelState) => {
   const name = c.name || (c.channel === 'wechat' ? '微信支付' : c.channel === 'alipay' ? '支付宝' : '在线支付')
-  return c.checkoutLabel && !c.checkoutLabel.startsWith(name) ? `${name} · ${c.checkoutLabel}` : (c.checkoutLabel || name)
+  return c.checkout_label && !c.checkout_label.startsWith(name) ? `${name} · ${c.checkout_label}` : (c.checkout_label || name)
 }
 const optionIdx = ref(0)
 const email = ref('')
@@ -164,8 +164,8 @@ async function submit() {
     })
     order.value = r
     if (r.status === 'paid') { await onPaid(); return }
-    codeUrl.value = r.payment?.codeUrl ?? ''
-    redirectUrl.value = r.payment?.redirectUrl ?? ''
+    codeUrl.value = r.payment?.code_url ?? ''
+    redirectUrl.value = r.payment?.redirect_url ?? ''
     if (!codeUrl.value && !redirectUrl.value) {
       msg.value = '订单已创建但未拿到支付参数，请稍后重试或联系站长。'
       return
