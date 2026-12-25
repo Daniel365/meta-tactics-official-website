@@ -284,7 +284,7 @@ useHead({ title: '后台 · 个人名片' })
               <h2 class="pf-section__title">主张</h2>
               <div class="pf-field">
                 <Label>一句话主张 <span class="pf-hint-inline">换行 = 两行</span></Label>
-                <Textarea v-model="form.tagline" rows="3" maxlength="160" placeholder="把技术、流量与商业闭环跑通，&#10;再把过程公开给你看。" />
+                <Textarea v-model="form.tagline" :rows="3" maxlength="160" placeholder="把技术、流量与商业闭环跑通，&#10;再把过程公开给你看。" />
               </div>
             </div>
 

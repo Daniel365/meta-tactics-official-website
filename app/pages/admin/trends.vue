@@ -216,7 +216,7 @@ useHead({ title: '后台 · 内容源' })
       <div class="rd2-actions">
         <div class="rd2-field">
           <Label for="rq">主题词</Label>
-          <Input id="rq" v-model="query" maxlength="60" placeholder="AI agent" @keydown.enter.prevent="refreshNow" />
+          <Input id="rq" v-model="query" clearable maxlength="60" placeholder="AI agent" @keydown.enter.prevent="refreshNow" />
         </div>
         <Button :disabled="refreshing" @click="refreshNow">
           <Loader2 v-if="refreshing" class="animate-spin" />

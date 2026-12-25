@@ -13,7 +13,6 @@ import {
   Pencil,
   Plus,
   Save,
-  Search,
   Trash2,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -217,8 +216,7 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
           <span class="ed-list__count">{{ chapters.length }}</span>
         </div>
         <div v-if="chapters.length > 8" class="ed-list__search">
-          <Search class="size-3.5" />
-          <input v-model="filter" placeholder="搜索章节" />
+          <SearchBox v-model="filter" placeholder="搜索章节" aria-label="搜索章节" />
         </div>
         <ol class="ed-list__items">
           <template v-if="!book">
@@ -421,7 +419,7 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
   align-items: center;
   gap: 8px;
   margin: 10px 10px 4px;
-  padding: 7px 10px;
+  padding: 2px 4px;
   border-radius: 8px;
   background: var(--adm-bg, #0b0d11);
   border: 1px solid var(--adm-line4, #1e252f);
@@ -430,11 +428,21 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
 .ed-list__search input {
   flex: 1;
   min-width: 0;
+  height: 28px;
   background: transparent;
   border: 0;
   outline: none;
+  box-shadow: none;
   font-size: 12px;
   color: var(--adm-ink, #ebf0f5);
+}
+.ed-list__search input:focus-visible {
+  border-color: transparent;
+  box-shadow: none;
+}
+.ed-list__search button {
+  width: 24px;
+  height: 24px;
 }
 .ed-list__items {
   flex: 1;

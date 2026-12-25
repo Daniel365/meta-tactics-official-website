@@ -99,7 +99,7 @@ html[data-theme='light'] body {
 
 .kb-search {
   display: flex; align-items: center; gap: 12px;
-  margin-top: 36px; max-width: 560px; padding: 0 16px; height: 52px;
+  margin-top: 36px; max-width: 560px; padding: 0 8px; height: 52px;
   border-radius: 14px; border: 1px solid var(--kb-line); background: var(--kb-panel);
   color: var(--kb-muted);
   transition: border-color .2s ease, box-shadow .2s ease;
@@ -109,6 +109,7 @@ html[data-theme='light'] body {
   flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent;
   font: 400 15px/1 "Noto Sans SC", sans-serif; color: var(--kb-ink);
 }
+.kb-search input:focus-visible { border-color: transparent; box-shadow: none; }
 .kb-search input::placeholder { color: color-mix(in oklab, var(--kb-muted) 80%, transparent); }
 .kb-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .kb-search kbd {

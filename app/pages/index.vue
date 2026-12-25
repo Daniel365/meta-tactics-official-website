@@ -249,7 +249,7 @@ function openSoon(m: SiteModule) {
 const moduleNo = (i: number) => String(i + 1).padStart(2, '0')
 
 useHead({
-  title: '个人主页',
+  title: '元弈官网',
   meta: [{ name: 'description', content: profile.value?.tagline?.replace(/\n/g, '') ?? '' }],
 })
 </script>

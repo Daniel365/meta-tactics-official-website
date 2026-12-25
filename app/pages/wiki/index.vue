@@ -12,7 +12,7 @@ const totalMinutes = computed(() => books.value.reduce((n, b) => n + b.minutes, 
 
 /* 搜索：书名 / 副标题 / 章节标题，纯前端过滤，键盘 Cmd+K 聚焦 */
 const q = ref('')
-const searchEl = ref<HTMLInputElement | null>(null)
+const searchEl = ref<{ focus: () => void } | null>(null)
 const results = computed(() => {
   const k = q.value.trim().toLowerCase()
   if (!k) return []
@@ -101,11 +101,11 @@ useHead({
         没有标题党，没有凑字数的章节。每一本都在回答一个具体问题，每章末尾都有能当天做完的练习。
       </p>
 
-      <label class="kb-search">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8" /><path d="m20 20-3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
-        <input ref="searchEl" v-model="q" type="search" placeholder="搜索章节，比如「选品」「标题」" aria-label="搜索知识库" />
-        <kbd>⌘K</kbd>
-      </label>
+      <div class="kb-search">
+        <SearchBox ref="searchEl" v-model="q" class="flex-1 min-w-0" placeholder="搜索章节，比如「选品」「标题」" aria-label="搜索知识库">
+          <template #suffix><kbd>⌘K</kbd></template>
+        </SearchBox>
+      </div>
       <ul v-if="q.trim()" class="kb-results">
         <li v-for="r in results" :key="`${r.book.id}-${r.chapter.id}`">
           <NuxtLink :to="`/books/${r.book.slug}/${r.chapter.id}`">
