@@ -9,7 +9,15 @@ import {
 } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { useDb } from './db'
-import { cfgBool, cfgString } from './config'
+import { cfgBool, cfgString, listConfig } from './config'
+import {
+  ensurePaymentChannelConfigSchema,
+  getPaymentChannelConfig,
+  hasPaymentAdapter,
+  listPaymentChannelConfigs,
+  paymentChannelAdminView,
+  PAYMENT_CHANNEL_APP_CODE,
+} from './payment-channel-config'
 import { ensureContentSchema } from './content'
 
 /**
@@ -20,7 +28,8 @@ import { ensureContentSchema } from './content'
  * - 商品快照建单时锁定（名称/单价/数量/权益版本 + snapshot_hash），事后改价不影响存量单；
  * - 履约只认验签回调（微信/支付宝 notify）或主动查单的渠道结果，不认支付成功页跳转；
  * - 渠道开关默认关、未配置不假下单：个人收款码 + 后台手工开通保留为补录通道；
- * - 各项目独立商户主体：官网商户参数只进官网后台配置中心（payment.*），不复制别项目密钥，
+ * - 各项目独立商户主体：官网商户参数进支付渠道专用表 payment_channel_configs
+ *   （app_code='official'，整段加密；旧 payment.wechat.* 与 payment.alipay.* 键仅双读回落一版），不复制别项目密钥，
  *   密钥不进日志/响应（错误信息只报渠道 code 与配置键名，绝不回显值）。
  * - 微信 Native（APIv3 签名下单拿 code_url）/ 支付宝电脑网站支付
  *   （alipay.trade.page.pay 签名跳转 URL）形态参考梦媒 meta-payment-core，
@@ -29,11 +38,12 @@ import { ensureContentSchema } from './content'
 
 export const PAY_APP_CODE = 'official'
 export const PAY_ORDER_PREFIX = 'OF'
-export type PayChannel = 'wechat' | 'alipay' | 'manual'
+export type PayChannel = string
 export type OrderStatus = 'pending' | 'paid' | 'closed' | 'refunding' | 'refunded' | 'failed'
 
 export function ensurePaymentSchema(db: DatabaseSync = useDb()) {
   ensureContentSchema(db)
+  ensurePaymentChannelConfigSchema(db)
   db.exec(`
 CREATE TABLE IF NOT EXISTS pay_orders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -104,44 +114,84 @@ CREATE INDEX IF NOT EXISTS idx_pay_refunds_status ON pay_refunds(status, id DESC
  * available 的必填项：缺 notify_url 就算下单成功也收不到回调、无法履约，
  * 缺平台公钥无法验回调——这两项齐了才算可用，不假下单。
  */
-const CHANNEL_REQUIRED: Record<'wechat' | 'alipay', string[]> = {
-  wechat: [
-    'payment.wechat.app_id', 'payment.wechat.mch_id', 'payment.wechat.api_v3_key',
-    'payment.wechat.private_key', 'payment.wechat.cert_serial',
-    'payment.wechat.platform_public_key', 'payment.wechat.notify_url',
-  ],
-  alipay: [
-    'payment.alipay.app_id', 'payment.alipay.private_key',
-    'payment.alipay.public_key', 'payment.alipay.notify_url',
-  ],
+const CHANNEL_REQUIRED: Record<string, string[]> = {
+  wechat: ['app_id', 'mch_id', 'api_v3_key', 'private_key', 'cert_serial', 'platform_public_key', 'notify_url'],
+  alipay: ['app_id', 'private_key', 'public_key', 'notify_url'],
 }
 
-export function channelState(channel: 'wechat' | 'alipay') {
-  const enabled = cfgBool(`payment.${channel}.enabled`)
-  const missing = CHANNEL_REQUIRED[channel].filter((k) => !cfgString(k).trim())
+/**
+ * 渠道可用判定读表：status 启用 + config 必填齐备（缺项仍报旧键名，方便对照）。
+ * 未知渠道无运行时适配器：只维护配置，available 恒 false 并明示，不假装可用。
+ */
+export function channelState(channel: string) {
+  const view = getPaymentChannelConfig(channel)
+  const adapter = hasPaymentAdapter(channel)
+  const enabled = view?.status === 1
+  const required = CHANNEL_REQUIRED[channel] ?? []
+  const missing = adapter
+    ? required
+      .filter((f) => !String(view?.config[f] ?? '').trim())
+      .map((f) => `payment.${channel}.${f}`)
+    : []
   // APIv3 密钥必须是 32 字节，否则回调解密必失败——配置阶段就明示不可用
   if (channel === 'wechat') {
-    const k = cfgString('payment.wechat.api_v3_key').trim()
+    const k = String(view?.config.api_v3_key ?? '').trim()
     if (k && Buffer.byteLength(k, 'utf8') !== 32)
       missing.push('payment.wechat.api_v3_key(须为32字节)')
   }
-  return { channel, enabled, configured: missing.length === 0, missing, available: enabled && missing.length === 0 }
+  return {
+    channel,
+    name: view?.name ?? channel,
+    checkoutKind: view?.checkoutKind ?? '',
+    status: view?.status ?? 0,
+    sortOrder: view?.sortOrder ?? 0,
+    enabled,
+    hasAdapter: adapter,
+    adapterLabel: adapter ? '已有运行时适配器' : '无运行时适配器，仅维护配置',
+    configured: adapter && !!view && missing.length === 0,
+    missing,
+    available: adapter && enabled && missing.length === 0,
+  }
 }
 
 export function paymentChannels() {
   ensurePaymentSchema()
   return {
     appCode: PAY_APP_CODE,
-    channels: [channelState('wechat'), channelState('alipay')].map(({ missing, ...rest }) => ({
-      ...rest,
-      // 只明示缺几项，不回显任何商户参数值
-      missingCount: missing.length,
-    })),
+    // 按表 sort_order 降序展示（数值越大越靠前）
+    channels: listPaymentChannelConfigs().map((view) => {
+      const { missing, ...rest } = channelState(view.channel)
+      return {
+        ...rest,
+        description: view.description,
+        // 只明示缺几项，不回显任何商户参数值
+        missingCount: missing.length,
+      }
+    }),
     manual: {
       enabled: cfgBool('payment.manual_enabled'),
       hint: cfgString('payment.manual_hint'),
     },
     eventSecretConfigured: Boolean(cfgString('payment.event_secret').trim()),
+  }
+}
+
+/** 后台支付配置页数据：渠道双卡走表接口，通用宽卡仍走配置中心项 */
+export function adminPaymentChannelsView() {
+  ensurePaymentSchema()
+  const general = listConfig().groups.find((g) => g.id === 'payment')?.items
+    .filter((i) => !i.key.startsWith('payment.wechat.') && !i.key.startsWith('payment.alipay.')) ?? []
+  return {
+    ok: true,
+    app_code: PAYMENT_CHANNEL_APP_CODE,
+    channels: listPaymentChannelConfigs().map((view) => ({
+      ...paymentChannelAdminView(view),
+      state: (() => {
+        const { missing, ...rest } = channelState(view.channel)
+        return { ...rest, missing, missingCount: missing.length }
+      })(),
+    })),
+    general,
   }
 }
 
@@ -205,8 +255,8 @@ export async function createOrder(input: {
   ensurePaymentSchema(db)
   const userKey = String(input.userKey ?? '').trim()
   if (!userKey || userKey.length > 200) throw createError({ statusCode: 400, message: '请填写购买凭证（邮箱或凭证号）' })
-  const channel = input.channel
-  if (!['wechat', 'alipay', 'manual'].includes(channel))
+  const channel = String(input.channel ?? '').trim().toLowerCase()
+  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(channel))
     throw createError({ statusCode: 400, message: '支付渠道无效' })
   const collectionId = input.collectionId ? Number(input.collectionId) : null
   const postId = input.postId ? Number(input.postId) : null
@@ -238,8 +288,10 @@ export async function createOrder(input: {
       throw createError({ statusCode: 409, message: '手工开通通道已关闭' })
   } else {
     const st = channelState(channel)
+    if (!st.hasAdapter)
+      throw createError({ statusCode: 409, message: `渠道 ${channel} 无运行时适配器，仅维护配置，不能下单；请走个人收款码 + 后台手工开通` })
     if (!st.available)
-      throw createError({ statusCode: 409, message: `${channel === 'wechat' ? '微信' : '支付宝'}支付未开通（渠道开关默认关/商户参数未配置），请走个人收款码 + 后台手工开通` })
+      throw createError({ statusCode: 409, message: `${st.name}未开通（渠道开关默认关/商户参数未配置），请走个人收款码 + 后台手工开通` })
   }
 
   const attempt = Number.isInteger(input.attempt) && (input.attempt as number) >= 1 ? (input.attempt as number) : 1
@@ -339,15 +391,17 @@ const CHANNEL_HTTP_TIMEOUT_MS = 10_000
 const WECHAT_API_HOST = 'https://api.mch.weixin.qq.com'
 
 function wechatCfg() {
+  const c = getPaymentChannelConfig('wechat')?.config ?? {}
+  const str = (f: string) => String(c[f] ?? '').trim()
   return {
-    appId: cfgString('payment.wechat.app_id').trim(),
-    mchId: cfgString('payment.wechat.mch_id').trim(),
-    apiV3Key: cfgString('payment.wechat.api_v3_key').trim(),
-    privateKey: cfgString('payment.wechat.private_key').trim(),
-    certSerial: cfgString('payment.wechat.cert_serial').trim(),
-    platformPublicKey: cfgString('payment.wechat.platform_public_key').trim(),
-    platformSerial: cfgString('payment.wechat.platform_serial').trim(),
-    notifyUrl: cfgString('payment.wechat.notify_url').trim(),
+    appId: str('app_id'),
+    mchId: str('mch_id'),
+    apiV3Key: str('api_v3_key'),
+    privateKey: str('private_key'),
+    certSerial: str('cert_serial'),
+    platformPublicKey: str('platform_public_key'),
+    platformSerial: str('platform_serial'),
+    notifyUrl: str('notify_url'),
   }
 }
 
@@ -448,14 +502,16 @@ export function decryptWechatResource(
 /* ---- 支付宝 RSA2 ---- */
 
 function alipayCfg() {
+  const c = getPaymentChannelConfig('alipay')?.config ?? {}
+  const str = (f: string) => String(c[f] ?? '').trim()
   return {
-    appId: cfgString('payment.alipay.app_id').trim(),
-    privateKey: cfgString('payment.alipay.private_key').trim(),
-    publicKey: cfgString('payment.alipay.public_key').trim(),
-    notifyUrl: cfgString('payment.alipay.notify_url').trim(),
-    returnUrl: cfgString('payment.alipay.return_url').trim(),
-    sellerId: cfgString('payment.alipay.seller_id').trim(),
-    sandbox: cfgBool('payment.alipay.sandbox'),
+    appId: str('app_id'),
+    privateKey: str('private_key'),
+    publicKey: str('public_key'),
+    notifyUrl: str('notify_url'),
+    returnUrl: str('return_url'),
+    sellerId: str('seller_id'),
+    sandbox: c.sandbox === true,
   }
 }
 

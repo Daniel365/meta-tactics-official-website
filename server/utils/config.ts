@@ -48,7 +48,7 @@ export const CONFIG_GROUPS: { id: string; label: string; description: string }[]
   { id: 'scheduler', label: '定时调度', description: '调度器开关与心跳间隔（各任务自己的 cron 在定时任务页维护）' },
   { id: 'auth', label: '登录与会话', description: '管理员会话有效期、Cookie 安全策略与应急口令通道开关' },
   { id: 'mail', label: '邮件（密码找回）', description: 'SMTP 发信配置。管理员忘记密码时，用这里把一次性重置链接发到管理员邮箱' },
-  { id: 'payment', label: '支付（统一契约）', description: '官网独立商户主体：渠道开关默认关，未配置不假下单；个人收款码 + 手工开通保留。商户参数加密落库、脱敏回显' },
+  { id: 'payment', label: '支付（统一契约）', description: '官网独立商户主体：渠道开关默认关，未配置不假下单；个人收款码 + 手工开通保留。微信/支付宝商户参数已迁入 payment_channel_configs 专用表（支付配置页维护、整段加密），此处渠道项现值以表为准回显、保存自动写表，旧键仅双读回落一版；通用项仍在此维护' },
 ]
 
 export const CONFIG_DEFS: ConfigDef[] = [
@@ -381,6 +381,29 @@ function decryptSecret(stored: string): string | null {
 function maskSecret(v: string): string {
   if (!v) return ''
   return v.length > 4 ? `••••••••${v.slice(-4)}` : '••••••••'
+}
+
+/** 供支付渠道专用表复用同一主密钥机制（AES-256-GCM，enc:v1 格式与敏感配置一致） */
+export const encryptConfigSecret = encryptSecret
+export const decryptConfigSecret = decryptSecret
+export const maskConfigSecret = maskSecret
+export function getConfigDef(key: string): ConfigDef | undefined {
+  return DEF_BY_KEY.get(key)
+}
+/** 按注册表校验单个值（支付渠道表写入复用同一套类型/长度/URL 规则） */
+export function validateConfigValue(key: string, raw: unknown): ConfigValue {
+  try {
+    return parseValue(defOf(key), raw)
+  } catch (e: any) {
+    throw createError({ statusCode: 400, message: String(e?.message ?? e) })
+  }
+}
+/** 支付渠道表变更与配置中心共用同一审计表（敏感项调用方须先脱敏） */
+export function writeConfigAudit(key: string, action: string, oldValue: string, newValue: string, actor: string) {
+  ensureConfigTables()
+  useDb().prepare(
+    'INSERT INTO config_audit(key, action, old_value, new_value, actor) VALUES(?, ?, ?, ?, ?)',
+  ).run(key, action, oldValue, newValue, actor)
 }
 
 /* ------------------------------------------------------------ 类型校验 */
