@@ -117,7 +117,7 @@ export function paymentConfigFieldLabel(channel: string, fieldRaw: string): stri
     const labels: Record<string, string> = {
       mode: '接入方式', app_id: '应用 App ID', private_key: '应用私钥',
       public_key: '支付宝公钥', gateway_url: '网关地址',
-      notify_url: '异步回调', return_url: '同步返回地址',
+      notify_url: '异步回调地址', return_url: '同步返回地址',
       sandbox: '沙箱模式', seller_id: '卖家编号',
     }
     if (labels[field]) return labels[field]
