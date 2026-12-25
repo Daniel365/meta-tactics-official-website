@@ -43,8 +43,9 @@
 .pd-tag.is-free { color: var(--kb-muted); background: var(--kb-panel-2); border: 1px solid var(--kb-line); }
 
 /* ---------- 两栏：目录 + 正文 ---------- */
+/* 非首页自适应：去掉页面级 max-width，只留流式边距（正文 38em 行宽保留） */
 .pd-grid {
-  max-width: 1180px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px) 0;
+  padding: 0 clamp(20px, 4vw, 64px) 0;
   display: grid; grid-template-columns: minmax(0, 268px) minmax(0, 1fr); gap: clamp(28px, 4vw, 64px);
   align-items: start;
 }
@@ -164,8 +165,9 @@
 .pd-login__msg.is-err { color: #e0483c; }
 
 /* ---------- 我的已购 ---------- */
-.pd-mine { max-width: 780px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px) 120px; }
-.pd-mine__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.pd-mine { padding: 0 clamp(20px, 4vw, 64px) 120px; }
+/* 宽屏自动多列吃满宽度，窄屏自然单列 */
+.pd-mine__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); }
 .pd-mine__item {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 16px 18px; border-radius: 12px; background: var(--kb-panel); border: 1px solid var(--kb-line);

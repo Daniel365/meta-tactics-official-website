@@ -74,9 +74,10 @@ html[data-theme='light'] body {
 }
 .kb > * { position: relative; z-index: 1; }
 
+/* 非首页自适应：不设页面级 max-width，只留与首页一致的流式边距；
+   只有首页保留 1360px，正文行宽（36em）是阅读约束、不算页面宽度 */
 .kb-hero {
-  max-width: 1180px; margin: 0 auto;
-  padding: clamp(28px, 5vw, 56px) clamp(20px, 4vw, 48px) 40px;
+  padding: clamp(28px, 5vw, 56px) clamp(20px, 4vw, 64px) 40px;
 }
 .kb-hero__bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .kb-back {
@@ -127,10 +128,10 @@ html[data-theme='light'] body {
 .kb-results__ch { font: 500 14px/1.4 "Noto Sans SC", sans-serif; }
 .kb-results__min { font: 400 11px/1 var(--font-mono); color: var(--kb-muted); white-space: nowrap; }
 .kb-results__empty { padding: 14px 12px; font-size: 13px; color: var(--kb-muted); }
-.kb-state { max-width: 1180px; margin: 0 auto; padding: 40px clamp(20px, 4vw, 48px); color: var(--kb-muted); }
+.kb-state { padding: 40px clamp(20px, 4vw, 64px); color: var(--kb-muted); }
 .kb-state a { color: var(--kb-accent); }
 
-.kb-shelf { max-width: 1180px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px); }
+.kb-shelf { padding: 0 clamp(20px, 4vw, 64px); }
 /*
  * kit 的 system.css 有一条 main > :is(section, .section) 把高度锁成 100svh；
  * 书架是 <main class="kb"> 的直接子 section，不放开的话 17 个专题会溢出到 section 外面，
@@ -138,7 +139,7 @@ html[data-theme='light'] body {
  */
 main.kb > section.kb-shelf {
   height: auto; min-height: 0;
-  padding: 0 clamp(20px, 4vw, 48px);
+  padding: 0 clamp(20px, 4vw, 64px);
 }
 .kb-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--kb-line); }
 .kb-book {
@@ -180,7 +181,7 @@ main.kb > section.kb-shelf {
 }
 .kb-book__cta:hover { background: var(--kb-accent); border-color: var(--kb-accent); color: var(--kb-accent-ink); }
 
-.kb-end { max-width: 1180px; margin: 0 auto; padding: 96px clamp(20px, 4vw, 48px) 0; text-align: center; }
+.kb-end { padding: 96px clamp(20px, 4vw, 64px) 0; text-align: center; }
 .kb-end__kicker { font: 500 10px/1 var(--font-mono); letter-spacing: 3px; color: var(--kb-muted); }
 .kb-end h2 { margin: 20px 0 28px; font: 600 clamp(28px, 3.4vw, 42px)/1.25 "Noto Serif SC", serif; }
 .kb-end .btn { text-decoration: none; }
@@ -189,7 +190,6 @@ main.kb > section.kb-shelf {
 
 /* ---------- 阅读页 ---------- */
 .rd {
-  --rd-w: 1200px;
   background: var(--kb-bg);
   padding-bottom: 140px;
 }
@@ -201,7 +201,7 @@ main.kb > section.kb-shelf {
 .rd-bar {
   position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; gap: 14px;
-  height: 56px; padding: 0 clamp(16px, 3vw, 32px);
+  height: 56px; padding: 0 clamp(20px, 4vw, 64px);
   background: color-mix(in oklab, var(--kb-bg) 88%, transparent);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--kb-line);
@@ -221,11 +221,12 @@ main.kb > section.kb-shelf {
 .rd-bar__btn--toc { display: none; }
 .rd-bar__theme { flex: none; }
 
+/* 阅读页同样流式：目录/大纲贴边、正文列自适应吃满剩余宽度，
+   正文行宽由 .rd-md 的 36em 管，不靠页面 max-width 居中 */
 .rd-grid {
-  max-width: var(--rd-w); margin: 0 auto;
   display: grid; grid-template-columns: 240px minmax(0, 1fr) 200px;
   gap: clamp(32px, 4vw, 72px);
-  padding: 0 clamp(16px, 3vw, 32px);
+  padding: 0 clamp(20px, 4vw, 64px);
 }
 .rd.is-focus .rd-grid { grid-template-columns: minmax(0, 1fr); max-width: 780px; }
 .rd.is-focus .rd-tree, .rd.is-focus .rd-outline { display: none; }

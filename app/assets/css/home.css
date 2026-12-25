@@ -418,10 +418,9 @@ main > section.book-content.book-content { padding-bottom: 96px; }
 /* ========== 知识库阅读页（飞书文档式：左目录 / 中正文 / 右大纲） ========== */
 .doc-page {
   display: grid;
-  grid-template-columns: 260px minmax(0, 760px) 220px;
-  justify-content: center;
-  gap: 56px;
-  padding: 112px 40px 120px;
+  grid-template-columns: 260px minmax(0, 1fr) 220px;
+  gap: clamp(32px, 4vw, 56px);
+  padding: 112px clamp(20px, 4vw, 64px) 120px;
   background: var(--p-bg);
   color: var(--p-ink);
   min-height: 100svh;
