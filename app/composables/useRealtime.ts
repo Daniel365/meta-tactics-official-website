@@ -1,5 +1,5 @@
 /**
- * Socket.IO 实时层（官网后台，namespace /admin，cookie wiki_admin 鉴权，与梦媒/网关同形态）。
+ * Socket.IO 实时层（官网后台，namespace /admin，cookie official_admin_sid 鉴权，与梦媒/网关同形态）。
  *
  * - 登录态启停由 admin layout 管：进后台 connect、登出/离开 disconnect；
  * - 响应式连接状态（顶栏状态点），connect_error 区分鉴权失败（停重试、跳登录）与网络错误（退避重连）；

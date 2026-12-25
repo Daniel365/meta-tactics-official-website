@@ -2,7 +2,7 @@
  * Socket.IO 实时层（官网 3200，Nitro 同端口挂载，namespace /admin）。
  *
  * 形态与元弈梦媒 / 元弈网关一致（见《元弈-Socket.IO登录态与定时器收拢技术实现文档》）：
- * - 登录态本体不动：握手读 wiki_admin cookie，复用 auth.ts 与 HTTP 完全相同的 HMAC 校验；
+ * - 登录态本体不动：握手读 official_admin_sid cookie（旧名 wiki_admin 验签通过也认），复用 auth.ts 与 HTTP 完全相同的 HMAC 校验；
  *   无有效会话直接拒绝握手，不降级 guest，默认 namespace 一律拒绝（只开 /admin）；
  * - Origin 白名单：同源放行，跨源须在配置中心 auth.socket_allowed_origins 登记
  *   （mail.site_origin 同源也放行），防跨站 WebSocket 劫持（CSWSH）；
@@ -232,7 +232,7 @@ export function initRealtime(
   st.engine = engine
   st.admin = admin
   st.nitroApp = nitroApp
-  console.log('[realtime] socket.io mounted at /socket.io (namespace /admin, cookie wiki_admin)')
+  console.log('[realtime] socket.io mounted at /socket.io (namespace /admin, cookie official_admin_sid)')
 }
 
 /* ------------------------------------------------------- 路由委托（扫描路由） */

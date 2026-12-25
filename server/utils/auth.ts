@@ -18,7 +18,9 @@ import { generateTotpSecret, verifyTotp } from './totp'
  *   未设置时不存在任何默认口令；通道开关在配置中心（auth.emergency_token_enabled）热生效，
  *   口令本体是引导项、只在 .env。会话有效期 / Cookie Secure 策略同样走配置中心。
  */
-const COOKIE = 'wiki_admin'
+const COOKIE = 'official_admin_sid'
+/** 旧 cookie 名：仅用于存量会话迁移（验签通过才认），新会话一律写新名。 */
+const LEGACY_COOKIE = 'wiki_admin'
 const TOKEN_USERNAME = '__env_token__'
 /** 验证器里显示的签发方名字 */
 export const TOTP_ISSUER = '元弈 · 元弈共创'
@@ -249,7 +251,7 @@ function signSession(username: string): string | null {
  * HTTP 守卫（sessionUsername）与 Socket.IO 握手（sessionUsernameFromCookieHeader）
  * 共用这一份校验——握手不许比 HTTP 弱，也不许有第二份拷贝。
  */
-function verifySessionValue(value: string | undefined | null): string | null {
+function verifySessionValue(value: string | undefined | null): { username: string; exp: number } | null {
   if (!value) return null
   const parts = value.split('.')
   if (parts.length !== 4 || parts[0] !== 'v2') return null
@@ -271,32 +273,60 @@ function verifySessionValue(value: string | undefined | null): string | null {
   const expected = createHmac('sha256', secret).update(payload).digest('base64url')
   const a = Buffer.from(sig)
   const b = Buffer.from(expected)
-  return a.length === b.length && timingSafeEqual(a, b) ? username : null
-}
-
-export function sessionUsername(event: H3Event): string | null {
-  return verifySessionValue(getCookie(event, COOKIE))
+  return a.length === b.length && timingSafeEqual(a, b) ? { username, exp } : null
 }
 
 /**
- * Socket.IO 握手版：从原始 Cookie 请求头里取 wiki_admin，走与 HTTP 完全相同的校验。
+ * 当前会话用户名；顺带做两件事（都在响应上写 cookie，调用方无感）：
+ * - 存量迁移：只有旧名 wiki_admin 且验签通过时，换发新名 official_admin_sid 并删旧名；
+ *   旧名验签不过（伪造/已失效）不认、也不清除。
+ * - 滑动续期：剩余有效期不足一半且仍在活跃使用时重签，挂着页面不会到点突然掉线。
+ */
+export function sessionUsername(event: H3Event): string | null {
+  const current = verifySessionValue(getCookie(event, COOKIE))
+  if (current) {
+    const remaining = current.exp - Math.floor(Date.now() / 1000)
+    if (remaining < sessionTtlSeconds() / 2) {
+      try {
+        setAdminCookie(event, current.username)
+      } catch {
+        /* 续期失败不影响本次鉴权结果，下次请求再试 */
+      }
+    }
+    return current.username
+  }
+  const legacy = verifySessionValue(getCookie(event, LEGACY_COOKIE))
+  if (!legacy) return null
+  try {
+    setAdminCookie(event, legacy.username)
+  } catch {
+    /* 迁移写 cookie 失败时本次仍按已登录处理，下次请求重试迁移 */
+  }
+  return legacy.username
+}
+
+/**
+ * Socket.IO 握手版：从原始 Cookie 请求头里取 official_admin_sid（存量旧名 wiki_admin 验签通过也认，
+ * 与 HTTP 迁移口径一致；握手阶段不写 cookie，迁移由下一次 HTTP 请求完成），走与 HTTP 完全相同的校验。
  * 无 cookie / 签名不对 / 已过期 / 管理员不存在，一律 null（调用方拒绝握手，不降级 guest）。
  */
 export function sessionUsernameFromCookieHeader(cookieHeader: string | undefined | null): string | null {
   if (!cookieHeader) return null
+  const jar = new Map<string, string>()
   for (const part of cookieHeader.split(';')) {
     const eq = part.indexOf('=')
     if (eq <= 0) continue
-    if (part.slice(0, eq).trim() !== COOKIE) continue
+    const name = part.slice(0, eq).trim()
+    if (name !== COOKIE && name !== LEGACY_COOKIE) continue
     let value = part.slice(eq + 1).trim()
     try {
       value = decodeURIComponent(value)
     } catch {
       /* 原样校验，解码失败多半是伪造值，HMAC 会挡下 */
     }
-    return verifySessionValue(value)
+    if (!jar.has(name)) jar.set(name, value)
   }
-  return null
+  return verifySessionValue(jar.get(COOKIE))?.username ?? verifySessionValue(jar.get(LEGACY_COOKIE))?.username ?? null
 }
 
 export function isAdmin(event: H3Event): boolean {
@@ -314,6 +344,8 @@ export function setAdminCookie(event: H3Event, username: string) {
     maxAge: sessionTtlSeconds(),
     secure: securePolicy === 'always' || (securePolicy === 'auto' && process.env.NODE_ENV === 'production'),
   })
+  // 新名已生效，旧名存量一并清掉，避免登出后被旧名迁移复活
+  deleteCookie(event, LEGACY_COOKIE, { path: '/' })
 }
 
 export function setTokenAdminCookie(event: H3Event) {
@@ -322,6 +354,10 @@ export function setTokenAdminCookie(event: H3Event) {
 
 export function clearAdminCookie(event: H3Event) {
   deleteCookie(event, COOKIE, { path: '/' })
+  // 旧名只有验签通过（确属本站会话）才清；不属于本站的值不动
+  if (verifySessionValue(getCookie(event, LEGACY_COOKIE))) {
+    deleteCookie(event, LEGACY_COOKIE, { path: '/' })
+  }
 }
 
 export function requireAdmin(event: H3Event) {
