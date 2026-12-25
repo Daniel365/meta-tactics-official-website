@@ -188,22 +188,22 @@ export const PAYMENT_CHECKOUT_OPTIONS: PaymentCheckoutOption[] = [
     channel: 'wechat', channelLabel: '微信支付', value: 'native_qr',
     label: 'Native二维码', description: '收银台展示二维码，买家用微信扫一扫付款',
     presentation: 'qr', presentationLabel: '扫码付款',
-    requiredFields: ['app_id', 'mch_id', 'api_v3_key', 'private_key', 'cert_serial', 'platform_public_key', 'notify_url'],
-    optionalFields: ['api_base', 'platform_serial', 'refund_notify_url', 'webhook_tolerance_seconds'],
+    requiredFields: ['app_id', 'mch_id', 'cert_serial', 'api_v3_key', 'private_key', 'platform_public_key', 'notify_url'],
+    optionalFields: ['platform_serial', 'api_base', 'refund_notify_url', 'webhook_tolerance_seconds'],
   },
   {
     channel: 'alipay', channelLabel: '支付宝', value: 'official_payment',
     label: '官方支付', description: '收银台跳转到支付宝页面付款，付完跳回本站',
     presentation: 'redirect', presentationLabel: '跳转付款',
     requiredFields: ['app_id', 'private_key', 'public_key', 'notify_url'],
-    optionalFields: ['gateway_url', 'mode', 'return_url', 'sandbox', 'seller_id'],
+    optionalFields: ['mode', 'gateway_url', 'return_url', 'sandbox', 'seller_id'],
   },
   {
     channel: 'alipay', channelLabel: '支付宝', value: 'face_to_face',
     label: '当面付', description: '收银台展示支付宝二维码，买家扫一扫付款',
     presentation: 'qr', presentationLabel: '扫码付款',
     requiredFields: ['app_id', 'private_key', 'public_key', 'notify_url'],
-    optionalFields: ['gateway_url', 'mode', 'sandbox', 'seller_id'],
+    optionalFields: ['mode', 'gateway_url', 'sandbox', 'seller_id'],
   },
 ]
 /**
