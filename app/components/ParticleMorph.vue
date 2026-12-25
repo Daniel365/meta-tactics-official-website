@@ -1,13 +1,12 @@
 <script setup lang="ts">
 /**
- * Hero 粒子千变万化：同一批粒子在五种形态间轮换重组
- *   圣诞树 → 太极 → 元弈 → 星河螺旋 → 深空行星（星球+光环+卫星）→（循环）
+ * Hero 粒子千变万化：同一批粒子在四种形态间轮换重组
+ *   太极 → 元弈 → 星河螺旋 → 深空行星（星球+光环+卫星）→（循环）
  * 点 Hero 空白处立即切下一形态，鼠标靠近粒子会散开再聚回。
- * 配色克制：每种形态只用主色 + 点缀色两色。
- * 圣诞树有形成过程：粒子先在底部汇成旋转光环，再自底向上一圈圈
- * 螺旋上升、逐层点亮树冠，最后树顶星收尾（每次轮回重播）。
+ * 配色单一（参考 starlight 星河成树）：全形态只用一色，
+ * 暗色主题暖金、亮色主题焦橙，层次只靠同色明暗（透明度）区分。
  *
- * 形态点阵：树 / 太极 / 汉字走离屏 canvas 采样，螺旋 / 轨道走数学公式，
+ * 形态点阵：太极 / 汉字走离屏 canvas 采样，螺旋 / 轨道走数学公式，
  * 全部归一化到 [-0.5, 0.5]，粒子用弹簧物理追目标点，变形过程自带流体感。
  *
  * 性能降级（不依赖 WebGL，2D canvas 全浏览器一致）：
@@ -21,17 +20,20 @@ const props = withDefaults(defineProps<{ theme?: 'dark' | 'light' }>(), { theme:
 
 const root = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLCanvasElement | null>(null)
-const shapeName = ref('圣诞树')
+const shapeName = ref('太极')
 
 type Shape = {
   name: string
   /** 归一化目标点，长度 COUNT*2 */
   targets: Float32Array
-  /** 每颗粒子的色桶 0..1（主色 / 点缀色） */
+  /** 每颗粒子的明暗桶 0=实色 1=同色淡色（太极两半靠它区分） */
   buckets: Uint8Array
-  dark: string[]
-  light: string[]
 }
+
+/** 单一色值随主题切换：暗色暖金（星河感）/ 亮色焦橙（品牌色压深） */
+const THEME_COLOR = { dark: '#f2cf9b', light: '#c75b12' } as const
+/** 明暗桶透明度系数：同色两档，不引入第二种颜色 */
+const BUCKET_ALPHA = [1, 0.32] as const
 
 let dispose: (() => void) | undefined
 let redrawStatic: (() => void) | undefined
@@ -56,12 +58,14 @@ onMounted(() => {
   const lowMem = (nav.deviceMemory ?? 8) <= 2
 
   /* ---------- 分档：粒子数 / DPR / 帧率上限 ---------- */
+  // 颗粒更细、密度更大（参考 starlight）：粒子数约翻 2.8 倍，
+  // 绘制改小方点批处理（见 draw），细颗粒下与圆点无肉眼差别但快得多
   const tier =
     saveData || lowMem || cores <= 2
-      ? { count: 900, dpr: 1, fps: 30 }
+      ? { count: 2600, dpr: 1, fps: 30 }
       : coarse || cores <= 4 || window.innerWidth < 760
-        ? { count: 1800, dpr: 1.25, fps: 45 }
-        : { count: 3200, dpr: 1.75, fps: 60 }
+        ? { count: 5200, dpr: 1.25, fps: 45 }
+        : { count: 9000, dpr: 1.75, fps: 60 }
   const COUNT = tier.count
   let active = COUNT
   let dprCap = tier.dpr
@@ -81,8 +85,8 @@ onMounted(() => {
     draw(c, S)
     const data = c.getImageData(0, 0, S, S).data
     const pts: [number, number][] = []
-    for (let y = 0; y < S; y += 3) {
-      for (let x = 0; x < S; x += 3) {
+    for (let y = 0; y < S; y += 2) {
+      for (let x = 0; x < S; x += 2) {
         if (data[(y * S + x) * 4 + 3] > 128) pts.push([x / S - 0.5, y / S - 0.5])
       }
     }
@@ -99,45 +103,15 @@ onMounted(() => {
     const buckets = new Uint8Array(COUNT)
     for (let i = 0; i < COUNT; i++) {
       const [x, y] = pts[i % pts.length]
-      targets[i * 2] = x + gauss() * 0.004
-      targets[i * 2 + 1] = y + gauss() * 0.004
+      targets[i * 2] = x + gauss() * 0.002
+      targets[i * 2 + 1] = y + gauss() * 0.002
       buckets[i] = bucketOf(x, y)
     }
     return { targets, buckets }
   }
 
-  /** 主色 86% / 点缀色 14%，全站只用两色，不堆彩虹 */
+  /** 实色 86% / 同色淡色 14%，只做明暗肌理，不引入第二种颜色 */
   const sprinkle = () => (Math.random() < 0.86 ? 0 : 1)
-
-  const treePts = sample((c, s) => {
-    // 树顶星
-    c.beginPath()
-    for (let i = 0; i < 10; i++) {
-      const r = i % 2 ? s * 0.022 : s * 0.052
-      const a = -Math.PI / 2 + (i * Math.PI) / 5
-      const x = s / 2 + Math.cos(a) * r
-      const y = s * 0.1 + Math.sin(a) * r
-      i ? c.lineTo(x, y) : c.moveTo(x, y)
-    }
-    c.closePath()
-    c.fill()
-    // 三层树冠
-    const layers: [number, number, number][] = [
-      [0.16, 0.44, 0.17],
-      [0.34, 0.66, 0.26],
-      [0.54, 0.86, 0.36],
-    ]
-    for (const [top, bottom, half] of layers) {
-      c.beginPath()
-      c.moveTo(s / 2, s * top)
-      c.lineTo(s * (0.5 + half), s * bottom)
-      c.lineTo(s * (0.5 - half), s * bottom)
-      c.closePath()
-      c.fill()
-    }
-    // 树干
-    c.fillRect(s * 0.465, s * 0.86, s * 0.07, s * 0.09)
-  })
 
   const taijiPts = sample((c, s) => {
     c.beginPath()
@@ -202,36 +176,17 @@ onMounted(() => {
     return [(Math.random() - 0.5) * 1.05, (Math.random() - 0.5) * 0.95]
   })
 
+  // 四形态共用同一色值（随主题切换），buckets 只分同色明暗
   const shapes: Shape[] = [
-    {
-      name: '圣诞树',
-      ...expand(treePts, (_x, y) => (y < -0.36 || y > 0.4 ? 1 : sprinkle())),
-      dark: ['#35c47c', '#ffb347'],
-      light: ['#1d9e5f', '#e8930c'],
-    },
-    {
-      name: '太极',
-      ...expand(taijiPts, taijiBucket),
-      dark: ['#ff5a36', '#e8edf5'],
-      light: ['#e03e1f', '#2b3a4a'],
-    },
-    {
-      name: '元弈',
-      ...expand(brandPts, () => sprinkle()),
-      dark: ['#ff7a45', '#e8edf5'],
-      light: ['#d97a16', '#2b3a4a'],
-    },
+    { name: '太极', ...expand(taijiPts, taijiBucket) },
+    { name: '元弈', ...expand(brandPts, () => sprinkle()) },
     {
       name: '星河螺旋',
-      ...expand(spiralPts, (_x, y) => (Math.abs(y) < 0.05 && Math.random() < 0.6 ? 1 : sprinkle())),
-      dark: ['#cfe0ff', '#ffb347'],
-      light: ['#4a6fa5', '#e8930c'],
+      ...expand(spiralPts, (_x, y) => (Math.abs(y) < 0.05 && Math.random() < 0.6 ? 0 : sprinkle())),
     },
     {
       name: '深空行星',
       ...expand(orbitPts, (x, y) => (Math.hypot(x, y) < 0.2 ? sprinkle() : Math.random() < 0.3 ? 1 : 0)),
-      dark: ['#dbe7ff', '#ffb347'],
-      light: ['#33507a', '#e8930c'],
     },
   ]
 
@@ -242,61 +197,20 @@ onMounted(() => {
   const vy = new Float32Array(COUNT)
   const size = new Float32Array(COUNT)
   const phase = new Float32Array(COUNT)
-  /** 圣诞树螺旋上升时的前后景深 -1..1，画的时候调大小/透明度 */
+  /** 前后景深 -1..1，画的时候调大小/透明度 */
   const depth = new Float32Array(COUNT)
   for (let i = 0; i < COUNT; i++) {
-    // 初始就落在底部旋转光环上，首帧即开始一圈圈往上长树
     phase[i] = Math.random() * Math.PI * 2
-    const r = 0.3 + Math.random() * 0.09
-    px[i] = Math.cos(phase[i]) * r
-    py[i] = 0.54 + Math.sin(phase[i]) * r * 0.16
-    size[i] = 1.0 + Math.random() * 1.9
-  }
-
-  /* 圣诞树是真三维锥体（参考 starlight 星河成树）：每颗粒子有自己的
-   * 高度 / 初始角度 / 锥面半径，成形后整棵树绕轴缓慢旋转，
-   * 前景粒子大而亮、背景小而暗。星顶与树干单独占一小撮粒子。 */
-  const treeT = new Float32Array(COUNT) // 高度 0 底 → 1 顶
-  const treeAngle = new Float32Array(COUNT)
-  const treeR = new Float32Array(COUNT)
-  const treeKind = new Uint8Array(COUNT) // 0 树冠 1 星顶 2 树干
-  {
-    let seed = 20261225
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0
-      return seed / 4294967296
-    }
-    for (let i = 0; i < COUNT; i++) {
-      const kind = i % 100
-      if (kind < 3) {
-        treeKind[i] = 1
-        treeT[i] = 1
-        treeAngle[i] = rand() * Math.PI * 2
-        treeR[i] = 0.012 + rand() * 0.035
-      } else if (kind < 8) {
-        treeKind[i] = 2
-        treeT[i] = rand() * 0.08
-        treeAngle[i] = rand() * Math.PI * 2
-        treeR[i] = 0.02 + rand() * 0.025
-      } else {
-        // 螺旋臂 + 锥面填充：角度随高度扭转，半径随高度收窄
-        const t = Math.pow(rand(), 0.82)
-        treeT[i] = t
-        treeAngle[i] = rand() * Math.PI * 2 + t * Math.PI * 5
-        treeR[i] = (1 - t) * 0.38 * (0.62 + rand() * 0.38)
-      }
-      // 星顶 / 树干金色，树冠绿底缀少量金色星点
-      shapes[0].buckets[i] = treeKind[i] !== 0 || i % 7 === 0 ? 1 : 0
-    }
+    px[i] = (Math.random() - 0.5) * 1.1
+    py[i] = (Math.random() - 0.5) * 1.1
+    // 颗粒更细：半径约减半，靠密度堆出星河感
+    size[i] = 0.45 + Math.pow(Math.random(), 1.6) * 0.85
   }
 
   let shapeIdx = 0
   let shapeElapsed = 0
-  /** 每种形态停留时长：圣诞树留足形成过程 + 旋转欣赏，其余 4.6s */
-  const SHAPE_MS = [8200, 4600, 4600, 4600, 4600]
-  /** 圣诞树形成：总时长 / 单颗粒子上升时长（延迟按高度错开） */
-  const TREE_FORM_MS = 3200
-  const TREE_RISE_MS = 1500
+  /** 每种形态停留时长 */
+  const SHAPE_MS = [4600, 4600, 4600, 4600]
 
   /* ---------- 布局 ---------- */
   let w = 1
@@ -313,37 +227,40 @@ onMounted(() => {
     el!.width = Math.round(w * dpr)
     el!.height = Math.round(h * dpr)
     ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
-    cx = w * (w < 760 ? 0.5 : 0.53)
+    cx = w * (w < 760 ? 0.5 : 0.46)
     cy = h * 0.5
-    // 区域放大：形态占 Hero 宽约 68% / 高约 95%（此前 50% / 60%）
-    scale = Math.max(260, Math.min(780, Math.min(w * 0.68, h * 0.95)))
+    // 整体缩小 10%（68%→61.2% 宽 / 95%→85.5% 高），中心靠左，
+    // 保证「元弈」文字形态完整落在右侧名片之前
+    scale = Math.max(234, Math.min(702, Math.min(w * 0.612, h * 0.855)))
   }
 
   function draw(now: number) {
     const shape = shapes[shapeIdx]
-    const palette = props.theme === 'dark' ? shape.dark : shape.light
+    const dark = props.theme === 'dark'
     ctx!.clearRect(0, 0, w, h)
-    ctx!.globalCompositeOperation = props.theme === 'dark' ? 'lighter' : 'source-over'
+    // 暗色叠加发光（星河感），亮色正常覆盖；颜色全程只有一个
+    ctx!.globalCompositeOperation = dark ? 'lighter' : 'source-over'
+    ctx!.fillStyle = THEME_COLOR[props.theme]
+    const baseAlpha = dark ? 0.85 : 0.78
     for (let b = 0; b < 2; b++) {
-      ctx!.fillStyle = palette[b]
       for (let i = 0; i < active; i++) {
         if (shape.buckets[i] !== b) continue
         const x = cx + px[i] * scale
         const y = cy + py[i] * scale
         if (x < -8 || x > w + 8 || y < -8 || y > h + 8) continue
         const tw = reduced ? 1 : 0.82 + 0.3 * Math.sin(now * 0.0022 + phase[i])
-        // 螺旋上升时转到前面变大变亮、转到后面变小变暗，旋转感才立体
-        const r = size[i] * tw * (1 + depth[i] * 0.38) * (shape.name === '圣诞树' ? 1.22 : 1)
-        if (i % 23 === 0) {
-          ctx!.globalAlpha = props.theme === 'dark' ? 0.1 : 0.07
+        const r = size[i] * tw * (1 + depth[i] * 0.38)
+        // 稀疏光晕：每 61 颗一颗同色大半径低透明，冒充辉光
+        if (i % 61 === 0) {
+          ctx!.globalAlpha = (dark ? 0.08 : 0.05) * BUCKET_ALPHA[b]
           ctx!.beginPath()
-          ctx!.arc(x, y, r * 3.4, 0, Math.PI * 2)
+          ctx!.arc(x, y, r * 4.2, 0, Math.PI * 2)
           ctx!.fill()
         }
-        ctx!.globalAlpha = (props.theme === 'dark' ? 0.88 : 0.72) * (1 + depth[i] * 0.3)
-        ctx!.beginPath()
-        ctx!.arc(x, y, r, 0, Math.PI * 2)
-        ctx!.fill()
+        ctx!.globalAlpha = baseAlpha * BUCKET_ALPHA[b] * (1 + depth[i] * 0.3)
+        // 细颗粒用方点批处理：9000 颗 arc 太贵，1px 级方圆无肉眼差别
+        const d = Math.max(0.7, r * 2)
+        ctx!.fillRect(x - d / 2, y - d / 2, d, d)
       }
     }
     ctx!.globalAlpha = 1
@@ -355,8 +272,7 @@ onMounted(() => {
     shapeName.value = shapes[shapeIdx].name
     shapeElapsed = 0
     depth.fill(0)
-    // 切回圣诞树不爆散：粒子要先沉到底部光环再一圈圈长上来
-    if (burst && !reduced && shapeIdx !== 0) {
+    if (burst && !reduced) {
       for (let i = 0; i < active; i++) {
         vx[i] += gauss() * 0.0035
         vy[i] += gauss() * 0.0035
@@ -367,7 +283,7 @@ onMounted(() => {
   layout()
 
   if (reduced) {
-    // 静态帧：粒子直接落在圣诞树目标点上
+    // 静态帧：粒子直接落在太极目标点上
     const t = shapes[0].targets
     for (let i = 0; i < COUNT; i++) {
       px[i] = t[i * 2]
@@ -445,39 +361,11 @@ onMounted(() => {
     const targets = shapes[shapeIdx].targets
     const damp = Math.pow(0.865, f)
     const breathe = Math.sin(now * 0.00045) * 0.012
-    // 圣诞树：三维锥体持续绕轴旋转；形成期自底向上一圈圈螺旋长成
-    const treeSpin = now * 0.00038
     for (let i = 0; i < active; i++) {
       let tx = targets[i * 2] * (1 + breathe)
       let ty = targets[i * 2 + 1] * (1 + breathe)
-      if (shapeIdx === 0) {
-        const t = treeT[i]
-        const delay = t * (TREE_FORM_MS - TREE_RISE_MS)
-        const p = Math.min(1, Math.max(0, (shapeElapsed - delay) / TREE_RISE_MS))
-        // 成形后的三维位置：锥面半径 × 旋转角，y 由高度定
-        const crownY = treeKind[i] === 1 ? -0.44 : treeKind[i] === 2 ? 0.47 + t * 0.5 : 0.44 - t * 0.84
-        if (p <= 0) {
-          // 还没轮到：在底部光环里绕圈等待，光环本身在转
-          const a = phase[i] + now * 0.0028
-          const r = 0.32 + ((i * 37) % 10) * 0.01
-          tx = Math.cos(a) * r
-          ty = 0.55 + Math.sin(a) * r * 0.15
-          depth[i] = Math.sin(a)
-        } else {
-          // 上升中额外多转两圈，半径从光环收进锥面，边转边升逐层落位；
-          // p=1 后只剩整棵树的缓慢自转，星河成树
-          const ease = 1 - Math.pow(1 - p, 3)
-          const theta = treeAngle[i] + treeSpin + (1 - ease) * Math.PI * 4
-          const r = treeR[i] * ease + 0.34 * (1 - ease)
-          tx = Math.cos(theta) * r
-          ty = 0.55 + (crownY - 0.55) * ease
-          depth[i] = Math.sin(theta)
-        }
-      } else if (depth[i] !== 0) {
-        depth[i] *= 0.9
-      }
-      // 形成期目标在动，弹簧加硬跟紧螺旋轨迹；成形后恢复柔和流体感
-      const stiff = shapeIdx === 0 ? 0.06 : 0.013
+      if (depth[i] !== 0) depth[i] *= 0.9
+      const stiff = 0.013
       vx[i] += (tx - px[i]) * stiff * f + Math.sin(now * 0.0016 + phase[i]) * 0.00006 * f
       vy[i] += (ty - py[i]) * stiff * f + Math.cos(now * 0.0013 + phase[i] * 1.7) * 0.00006 * f
       // 鼠标排斥：靠近散开，离开弹簧拉回

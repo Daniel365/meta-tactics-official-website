@@ -29,9 +29,11 @@ const route = useRoute()
 // ?stars=still 时直接渲染成品帧（用于截图 / OG 图），不做开场动画
 const still = computed(() => route.query.stars === 'still')
 
-const ACCENT = '#ff4d2e'
-const WARM = '#ffb347'
-const COOL = '#cfe0ff'
+// 单一色系：只用暖金一色（与 ParticleMorph 暗色主题同色），
+// 三个常量只是同色相的深浅档，不再混朱红 / 冷蓝
+const ACCENT = '#e8b877'
+const WARM = '#f2cf9b'
+const COOL = '#f7e3c2'
 
 onMounted(async () => {
   const el = canvas.value
@@ -90,7 +92,7 @@ onMounted(async () => {
   const colorA = new THREE.Color(ACCENT)
   const colorB = new THREE.Color(WARM)
   const colorC = new THREE.Color(COOL)
-  const white = new THREE.Color('#ffffff')
+  const white = new THREE.Color('#fff3e0') // 暖白，仍在金色系内
 
   const pos = new Float32Array(COUNT * 3)
   const radius = new Float32Array(COUNT)
@@ -132,7 +134,7 @@ onMounted(async () => {
     pos[i3 + 1] = h
     pos[i3 + 2] = Math.sin(a) * r
 
-    // 配色：核心偏朱红，中段香槟金，外缘冷蓝白
+    // 配色：全程暖金单色，核心深金、中段香槟金、外缘淡金
     if (big) tmp.copy(white).lerp(colorB, 0.3)
     else if (r < 2) tmp.copy(colorA).lerp(colorB, Math.random() * 0.7)
     else if (r < 7) tmp.copy(colorB).lerp(white, 0.3 + Math.random() * 0.45)
@@ -251,7 +253,7 @@ onMounted(async () => {
   // 核心辉光（两层：小核 + 大光晕）
   const coreGlow = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: glowTexture('rgba(255,250,246,1)', 'rgba(255,190,160,0.42)', 'rgba(255,110,80,0)'),
+      map: glowTexture('rgba(255,243,224,1)', 'rgba(242,207,155,0.42)', 'rgba(232,184,119,0)'),
       transparent: true,
       depthWrite: false,
       depthTest: false,
@@ -263,7 +265,7 @@ onMounted(async () => {
 
   const halo = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: glowTexture('rgba(255,140,100,0.28)', 'rgba(255,120,85,0.07)', 'rgba(255,110,70,0)'),
+      map: glowTexture('rgba(242,207,155,0.28)', 'rgba(232,184,119,0.07)', 'rgba(232,184,119,0)'),
       transparent: true,
       depthWrite: false,
       depthTest: false,
