@@ -6,6 +6,9 @@ export default defineEventHandler((event) => {
   const rows = listPosts({
     board: (q.board as Board) || undefined,
     collection: (q.collection as string) || undefined,
+    // 系列过滤：series=<系列 slug> 或 seriesId=<系列 id>，按系列内 chapter_no 排序
+    series: (q.series as string) || undefined,
+    seriesId: Number(q.seriesId) || undefined,
     category: (q.category as string) || undefined,
     type: (q.type as PostType) || undefined,
     status: 'published',

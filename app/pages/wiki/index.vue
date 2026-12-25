@@ -1,11 +1,25 @@
 <script setup lang="ts">
-type IndexChapter = { id: number; position: number; title: string; chars: number; minutes: number }
+import { groupChaptersBySeries } from '~/utils/contentGroups'
+
+type IndexChapter = {
+  id: number; position: number; title: string; chars: number; minutes: number
+  series_id?: number | null; series_title?: string | null
+}
 type IndexBook = {
   id: number; slug: string; title: string; subtitle: string; sourceUrl: string
   chapterCount: number; minutes: number; chapters: IndexChapter[]
+  /** 章程 v5 P5：tree 若带系列分组则三级渲染，缺失走旧平铺 */
+  series?: { id: number; title: string; subtitle?: string; sort?: number; chapters?: IndexChapter[] }[]
 }
 
 const { data: books, pending } = await useFetch<IndexBook[]>('/api/wiki/tree', { key: 'wiki-index', default: () => [] })
+
+/* 每本书的三级分组（合集→系列折叠→章），无 series 数据时单组平铺 = 旧行为 */
+const groupedByBook = computed(() => new Map(books.value.map((b) => [b.id, groupChaptersBySeries(b as any)])))
+function seriesCountOf(b: IndexBook) {
+  return groupedByBook.value.get(b.id)?.groups.filter((g) => !g.isUngrouped).length ?? 0
+}
+const { hasTech } = useHasTechContent()
 
 const totalChapters = computed(() => books.value.reduce((n, b) => n + b.chapterCount, 0))
 const totalMinutes = computed(() => books.value.reduce((n, b) => n + b.minutes, 0))
@@ -87,7 +101,10 @@ useHead({
     <!-- 头部 -->
     <header class="kb-hero">
       <div class="kb-hero__bar">
-        <NuxtLink to="/" class="kb-back">← 回到名片</NuxtLink>
+        <span>
+          <NuxtLink to="/" class="kb-back">← 回到名片</NuxtLink>
+          <NuxtLink v-if="hasTech" to="/tech" class="kb-back" style="margin-left: 18px">技术分享 →</NuxtLink>
+        </span>
         <div class="kb-hero__tools">
           <span class="kb-hero__count">
             {{ books.length }} 个专题 · {{ totalChapters }} 章 · 约 {{ totalMinutes }} 分钟
@@ -128,22 +145,19 @@ useHead({
           <div class="kb-book__no" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</div>
 
           <div class="kb-book__main">
-            <NuxtLink :to="startHref(b)" class="kb-book__title">{{ b.title }}</NuxtLink>
+            <NuxtLink :to="`/wiki/${b.slug}`" class="kb-book__title">{{ b.title }}</NuxtLink>
             <p class="kb-book__sub">{{ b.subtitle }}</p>
             <p class="kb-book__meta">
+              <span v-if="seriesCountOf(b)">{{ seriesCountOf(b) }} 个系列</span>
               <span>{{ b.chapterCount }} 章</span>
               <span>约 {{ b.minutes }} 分钟</span>
               <span v-if="resumeOf(b)" class="kb-book__resume">上次读到「{{ resumeOf(b)!.title }}」</span>
             </p>
-            <ol class="kb-book__toc">
-              <li v-for="(c, j) in b.chapters" :key="c.id">
-                <NuxtLink :to="`/books/${b.slug}/${c.id}`">
-                  <span class="kb-book__toc-no">{{ String(j + 1).padStart(2, '0') }}</span>
-                  <span class="kb-book__toc-title">{{ c.title }}</span>
-                  <span class="kb-book__toc-min">{{ c.minutes }}′</span>
-                </NuxtLink>
-              </li>
-            </ol>
+            <SeriesToc
+              :groups="groupedByBook.get(b.id)?.groups ?? []"
+              :href-for="(c) => `/books/${b.slug}/${c.id}`"
+              variant="shelf"
+            />
           </div>
 
           <NuxtLink :to="startHref(b)" class="kb-book__cta">

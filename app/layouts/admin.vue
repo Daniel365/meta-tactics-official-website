@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BookOpen, Bot, CalendarClock, ExternalLink, IdCard, LayoutGrid, LogOut, Menu, Puzzle, Radar, Settings2, X } from 'lucide-vue-next'
+import { BookOpen, Bot, CalendarClock, ExternalLink, IdCard, Layers, LayoutGrid, LogOut, Menu, Puzzle, Radar, Settings2, X } from 'lucide-vue-next'
 import { Toaster } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 
@@ -37,6 +37,7 @@ const nav = [
   { to: '/admin/profile', label: '个人名片', hint: '首页', icon: IdCard },
   { to: '/admin/modules', label: '首页入口', hint: 'CRUD', icon: LayoutGrid },
   { to: '/admin/wiki', label: '知识库', hint: '专题 / 章节', icon: BookOpen },
+  { to: '/admin/series', label: '系列管理', hint: '合集 / 系列', icon: Layers },
   { to: '/admin/trends', label: '内容来源', hint: 'AIHOT · 雷达', icon: Radar },
   { to: '/admin/tasks', label: '定时任务', hint: '调度中心', icon: CalendarClock },
   { to: '/admin/plugins', label: '插件', hint: '辅助管理', icon: Puzzle },

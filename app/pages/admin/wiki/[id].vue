@@ -21,6 +21,9 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select'
+import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
@@ -45,6 +48,83 @@ const loading = ref(false)
 const filter = ref('')
 const deleting = ref<ChapterMeta | null>(null)
 
+/* 章程 v5 P6：posts 编辑加合集/系列选择器。系列按所选合集过滤、可空（空 = 直挂合集根）。
+   契约：CRUD /api/admin/series，posts 更新支持 series_id。后端并行实现中，加载失败只降级提示、
+   不挡正文编辑；保存时只提交真正改过的 collection_id / series_id，未改动的章节保存行为与旧版一致。 */
+type CollectionOpt = { id: number; title: string }
+type SeriesOpt = { id: number; title: string; collection_id: number; sort: number }
+const collections = ref<CollectionOpt[]>([])
+const seriesAll = ref<SeriesOpt[]>([])
+const seriesReady = ref(false)
+const collectionSel = ref('none')
+const seriesSel = ref('none')
+const loadedCollectionId = ref<number | null>(null)
+const loadedSeriesId = ref<number | null>(null)
+let suppressDirty = false
+
+function asList(raw: any, keys: string[]): any[] {
+  if (Array.isArray(raw)) return raw
+  for (const k of keys) if (Array.isArray(raw?.[k])) return raw[k]
+  return []
+}
+const seriesOptions = computed<SeriesOpt[]>(() =>
+  collectionSel.value === 'none'
+    ? []
+    : seriesAll.value
+        .filter((s) => s.collection_id === Number(collectionSel.value))
+        .sort((a, b) => a.sort - b.sort || a.id - b.id),
+)
+const metaHint = computed(() => {
+  if (!seriesReady.value) return '系列接口未就绪，正文保存不受影响'
+  if (collectionSel.value === 'none') return '先选合集，再选系列；系列可空'
+  return `${seriesOptions.value.length} 个系列，归属改动随保存生效`
+})
+function onCollectionChange(v: any) {
+  collectionSel.value = String(v)
+  if (seriesSel.value !== 'none' && !seriesOptions.value.some((s) => String(s.id) === seriesSel.value)) {
+    seriesSel.value = 'none'
+  }
+}
+/** 章节只带 series_id 没带 collection_id 时，从系列反推合集，让选择器能正确回显 */
+function applyLoadedMeta() {
+  let cid = loadedCollectionId.value
+  if (cid == null && loadedSeriesId.value != null) {
+    cid = seriesAll.value.find((s) => s.id === loadedSeriesId.value)?.collection_id ?? null
+  }
+  collectionSel.value = cid != null ? String(cid) : 'none'
+  seriesSel.value = loadedSeriesId.value != null ? String(loadedSeriesId.value) : 'none'
+}
+async function loadMeta() {
+  for (const url of ['/api/admin/collections', '/api/collections']) {
+    try {
+      const raw = await $fetch<any>(url)
+      const list = asList(raw, ['items', 'data', 'collections'])
+        .map((r: any) => ({ id: Number(r?.id), title: String(r?.title ?? r?.name ?? '') }))
+        .filter((c: CollectionOpt) => c.id)
+      if (list.length) {
+        collections.value = list
+        break
+      }
+    } catch { /* 试下一个 */ }
+  }
+  try {
+    const raw = await $fetch<any>('/api/admin/series')
+    seriesAll.value = asList(raw, ['items', 'data', 'series'])
+      .map((r: any) => ({
+        id: Number(r?.id),
+        title: String(r?.title ?? ''),
+        collection_id: Number(r?.collection_id ?? r?.collectionId ?? r?.collection?.id ?? 0),
+        sort: Number(r?.sort ?? 0) || 0,
+      }))
+      .filter((s: SeriesOpt) => s.id)
+    seriesReady.value = true
+    if (selected.value && collectionSel.value === 'none' && loadedSeriesId.value != null) applyLoadedMeta()
+  } catch {
+    seriesReady.value = false
+  }
+}
+onMounted(loadMeta)
+
 const chapters = computed(() => book.value?.chapters ?? [])
 const filtered = computed(() => {
   const q = filter.value.trim().toLowerCase()
@@ -61,8 +141,8 @@ const stats = computed(() => {
   return { chars, readMin: Math.max(1, Math.round(chars / 400)) }
 })
 
-watch([title, md], () => {
-  if (selected.value) dirty.value = true
+watch([title, md, collectionSel, seriesSel], () => {
+  if (selected.value && !suppressDirty) dirty.value = true
 })
 
 /** 未保存就切章：先问一句，避免误丢 */
@@ -71,11 +151,19 @@ async function open(chapterId: number) {
   if (dirty.value && !confirm('当前章节有未保存的修改，切换会丢失。继续？')) return
   loading.value = true
   try {
-    const full = await $fetch<{ id: number; title: string; md: string }>(`/api/admin/books/${id}/chapters/${chapterId}`)
+    const full = await $fetch<any>(`/api/admin/books/${id}/chapters/${chapterId}`)
+    suppressDirty = true
     selected.value = full.id
     title.value = full.title
     md.value = full.md ?? ''
+    const cid = full.collection_id ?? full.collectionId ?? full.collection?.id
+    const sid = full.series_id ?? full.seriesId ?? full.series?.id
+    loadedCollectionId.value = cid == null ? null : Number(cid)
+    loadedSeriesId.value = sid == null ? null : Number(sid)
+    applyLoadedMeta()
+    await nextTick()
     dirty.value = false
+    suppressDirty = false
   } catch (e: any) {
     if (e?.statusCode === 401 || e?.data?.statusCode === 401) return navigateTo('/admin')
     toast.error('章节加载失败', { description: errText(e) })
@@ -88,10 +176,18 @@ async function save() {
   if (!selected.value || saving.value) return
   saving.value = true
   try {
+    const body: Record<string, unknown> = { title: title.value, md: md.value }
+    const nextCollectionId = collectionSel.value === 'none' ? null : Number(collectionSel.value)
+    const nextSeriesId = seriesSel.value === 'none' ? null : Number(seriesSel.value)
+    /* 只提交改过的归属：posts 更新支持 series_id（可空）；未改动时不带字段，旧保存路径不受影响 */
+    if (nextCollectionId !== loadedCollectionId.value) body.collection_id = nextCollectionId
+    if (nextSeriesId !== loadedSeriesId.value) body.series_id = nextSeriesId
     await $fetch(`/api/admin/books/${id}/chapters/${selected.value}`, {
       method: 'PUT',
-      body: { title: title.value, md: md.value },
+      body,
     })
+    loadedCollectionId.value = nextCollectionId
+    loadedSeriesId.value = nextSeriesId
     dirty.value = false
     await refresh()
     toast.success('已保存')
@@ -127,6 +223,10 @@ async function confirmDelete() {
       selected.value = null
       title.value = ''
       md.value = ''
+      loadedCollectionId.value = null
+      loadedSeriesId.value = null
+      collectionSel.value = 'none'
+      seriesSel.value = 'none'
       dirty.value = false
     }
     deleting.value = null
@@ -281,6 +381,30 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
               {{ saving ? '保存中…' : '保存' }}
               <kbd class="ed-kbd">⌘S</kbd>
             </Button>
+          </div>
+
+          <div class="ed-meta">
+            <span class="ed-meta__label">归属</span>
+            <Select :model-value="collectionSel" @update:model-value="onCollectionChange">
+              <SelectTrigger class="ed-meta__select" aria-label="所属合集">
+                <SelectValue placeholder="选择合集（可空）" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">不挂合集</SelectItem>
+                <SelectItem v-for="c in collections" :key="c.id" :value="String(c.id)">{{ c.title }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select v-model="seriesSel" :disabled="collectionSel === 'none'">
+              <SelectTrigger class="ed-meta__select ed-meta__select--series" aria-label="所属系列">
+                <SelectValue placeholder="选择系列（可空）" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">不挂系列（直挂合集根）</SelectItem>
+                <SelectItem v-for="s in seriesOptions" :key="s.id" :value="String(s.id)">{{ s.title }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <span class="ed-meta__hint">{{ metaHint }}</span>
+            <NuxtLink to="/admin/series" class="ed-meta__link">管理系列</NuxtLink>
           </div>
 
           <div class="ed-panes" :class="`mode-${mode}`">
@@ -595,12 +719,47 @@ useHead({ title: computed(() => `后台 · ${book.value?.title ?? '专题'}`) })
   border: 1px solid var(--adm-kbd-line, rgba(255, 255, 255, 0.16));
 }
 
+.ed-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--adm-line, #1a212b);
+  font-size: 14px;
+}
+.ed-meta__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--adm-ink-dim3, #67717f);
+}
+.ed-meta__select {
+  width: 200px;
+  background: var(--adm-bg, #0b0d11);
+}
+.ed-meta__select--series {
+  width: 240px;
+}
+.ed-meta__hint {
+  font-size: 12px;
+  color: var(--adm-ink-dim3, #67717f);
+}
+.ed-meta__link {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--adm-ink-muted, #a3adbb);
+}
+.ed-meta__link:hover {
+  color: var(--adm-accent-soft-ink, #ff8a76);
+}
+
 .ed-panes {
   position: relative;
   display: grid;
   flex: 1;
   min-height: 0;
-  height: calc(100svh - 268px);
+  height: calc(100svh - 322px);
   min-height: 440px;
 }
 .ed-panes.mode-split {

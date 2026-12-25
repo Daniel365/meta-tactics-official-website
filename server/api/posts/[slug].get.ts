@@ -1,4 +1,4 @@
-import { getPostBySlug, getCollectionById, effectiveAccess, buildPreview, hasEntitlement } from '../../utils/content'
+import { getPostBySlug, getCollectionById, getSeriesById, effectiveAccess, buildPreview, hasEntitlement } from '../../utils/content'
 import { buyerKey } from '../../utils/buyer'
 
 /**
@@ -15,6 +15,7 @@ export default defineEventHandler((event) => {
   if (!post || post.status !== 'published') throw createError({ statusCode: 404, message: '文章不存在' })
 
   const coll = post.collection_id ? getCollectionById(post.collection_id) : undefined
+  const series = post.series_id ? getSeriesById(post.series_id) : undefined
   const ea = effectiveAccess(post)
   const key = buyerKey(event)
   const unlocked = ea.paid ? (key ? hasEntitlement(key, post) : false) : true
@@ -37,6 +38,8 @@ export default defineEventHandler((event) => {
     categoryId: post.category_id,
     collectionId: post.collection_id,
     collection: coll ? { slug: coll.slug, title: coll.title, access: coll.access, price: coll.price } : null,
+    seriesId: post.series_id,
+    series: series && series.status === 'published' ? { id: series.id, slug: series.slug, title: series.title, subtitle: series.subtitle } : null,
     updatedAt: post.updated_at,
     unlocked,
   }

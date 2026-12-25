@@ -4,6 +4,8 @@
  * 左：专题目录（可收起）  中：正文（衬线、行宽 34em、进度条）  右：本文大纲
  * 键盘：← → 翻章，F 全屏专注，E 背景特效开关（默认关），/ 打开目录
  */
+import { applySeriesToChapters, groupChaptersBySeries } from '~/utils/contentGroups'
+
 const route = useRoute()
 const router = useRouter()
 const slug = route.params.slug as string
@@ -19,6 +21,21 @@ if (!book.value && !books.value.length) {
   throw createError({ statusCode: 404, message: '这个专题不存在', fatal: true })
 }
 
+/*
+ * 章程 v5 P5 三级目录：旧 wiki/tree 章节没有 series 字段，
+ * 从 /api/collections/:slug 拿系列归属映射回来（id 对齐或标题逐位对齐才用，
+ * 对不齐/接口未落地/404 一律回落旧平铺，阅读不回归）。
+ */
+const { data: collection } = await useFetch<any>(
+  () => `/api/collections/${encodeURIComponent(slug)}`,
+  { key: `collection-${slug}`, default: () => null },
+)
+const grouped = computed(() => groupChaptersBySeries(
+  applySeriesToChapters(book.value?.chapters ?? [], collection.value) as any,
+))
+const currentSeriesTitle = computed(() =>
+  grouped.value.groups.find((g) => g.chapters.some((c) => String(c.id) === String(chapterId.value)))?.title ?? null)
+
 type ChapterFull = { id: number; position: number; title: string; md: string; html: string; outline: { level: number; text: string; id: string }[] }
 const { data: payload, pending, error } = await useFetch<{
   book: { id: number; slug: string; title: string; subtitle: string; sourceUrl: string }
@@ -33,8 +50,24 @@ if (error.value) throw createError({ statusCode: 404, message: '章节不存在'
 
 const idx = computed(() => payload.value?.index ?? 0)
 const total = computed(() => payload.value?.total ?? 0)
-const prev = computed(() => payload.value?.prev ?? null)
-const next = computed(() => payload.value?.next ?? null)
+/* 有系列时按 flat 全合集顺序翻章，系列末章自然衔接下一系列首章；无系列用服务端 prev/next 旧行为 */
+const flatIdx = computed(() => grouped.value.flat.findIndex((c) => String(c.id) === String(chapterId.value)))
+const prev = computed(() => grouped.value.hasSeries && flatIdx.value >= 0
+  ? (flatIdx.value > 0
+      ? { id: Number(grouped.value.flat[flatIdx.value - 1]!.id), title: grouped.value.flat[flatIdx.value - 1]!.title }
+      : null)
+  : (payload.value?.prev ?? null))
+const next = computed(() => grouped.value.hasSeries && flatIdx.value >= 0
+  ? (flatIdx.value < grouped.value.flat.length - 1
+      ? { id: Number(grouped.value.flat[flatIdx.value + 1]!.id), title: grouped.value.flat[flatIdx.value + 1]!.title }
+      : null)
+  : (payload.value?.next ?? null))
+function seriesTitleOfId(id?: number | null) {
+  if (!id) return null
+  return grouped.value.groups.find((g) => g.chapters.some((c) => String(c.id) === String(id)))?.title ?? null
+}
+const prevSeriesTitle = computed(() => seriesTitleOfId(prev.value?.id))
+const nextSeriesTitle = computed(() => seriesTitleOfId(next.value?.id))
 const outline = computed(() => payload.value?.chapter.outline ?? [])
 
 function go(id?: number | null) {
@@ -147,17 +180,12 @@ useHead({
         <p class="rd-tree__title">{{ book?.title }}</p>
         <p class="rd-tree__meta">{{ book?.chapterCount }} 章 · 约 {{ book?.minutes }} 分钟</p>
         <nav>
-          <NuxtLink
-            v-for="(c, j) in book?.chapters ?? []"
-            :key="c.id"
-            :to="`/books/${slug}/${c.id}`"
-            class="rd-tree__item"
-            :class="{ 'is-active': c.id === chapterId }"
-          >
-            <span class="rd-tree__no">{{ String(j + 1).padStart(2, '0') }}</span>
-            <span class="rd-tree__text">{{ c.title }}</span>
-            <span class="rd-tree__min">{{ c.minutes }}′</span>
-          </NuxtLink>
+          <SeriesToc
+            :groups="grouped.groups"
+            :current-id="chapterId"
+            :href-for="(c) => `/books/${slug}/${c.id}`"
+            variant="tree"
+          />
         </nav>
         <div class="rd-tree__ring" aria-hidden="true" :style="{ '--p': total ? (idx + 1) / total : 0 }">
           <span>{{ idx + 1 }}</span>
@@ -173,6 +201,7 @@ useHead({
             <h1 class="rd-head__title">{{ payload.chapter.title }}</h1>
             <p class="rd-head__meta">
               <span>{{ book?.title }}</span>
+              <template v-if="currentSeriesTitle"><span>·</span><span>{{ currentSeriesTitle }}</span></template>
               <span>·</span>
               <span>约 {{ Math.max(1, Math.round((book?.chapters?.[idx]?.chars ?? 0) / 500)) }} 分钟</span>
             </p>
@@ -182,11 +211,11 @@ useHead({
 
           <nav class="rd-pager" aria-label="翻章">
             <button type="button" class="rd-pager__btn" :disabled="!prev" @click="go(prev?.id)">
-              <span class="rd-pager__dir">← 上一章</span>
+              <span class="rd-pager__dir">← 上一章<template v-if="prevSeriesTitle && prevSeriesTitle !== currentSeriesTitle"> · {{ prevSeriesTitle }}</template></span>
               <span class="rd-pager__title">{{ prev?.title ?? '已经是第一章' }}</span>
             </button>
             <button type="button" class="rd-pager__btn rd-pager__btn--next" :disabled="!next" @click="go(next?.id)">
-              <span class="rd-pager__dir">下一章 →</span>
+              <span class="rd-pager__dir"><template v-if="nextSeriesTitle && nextSeriesTitle !== currentSeriesTitle">{{ nextSeriesTitle }} · </template>下一章 →</span>
               <span class="rd-pager__title">{{ next?.title ?? '这本读完了' }}</span>
             </button>
           </nav>
@@ -224,17 +253,13 @@ useHead({
             <strong>{{ book?.title }}</strong>
             <button type="button" aria-label="关闭" @click="tocOpen = false">×</button>
           </div>
-          <NuxtLink
-            v-for="(c, j) in book?.chapters ?? []"
-            :key="c.id"
-            :to="`/books/${slug}/${c.id}`"
-            class="rd-drawer__item"
-            :class="{ 'is-active': c.id === chapterId }"
-            @click="tocOpen = false"
-          >
-            <span>{{ String(j + 1).padStart(2, '0') }}</span>
-            {{ c.title }}
-          </NuxtLink>
+          <SeriesToc
+            :groups="grouped.groups"
+            :current-id="chapterId"
+            :href-for="(c) => `/books/${slug}/${c.id}`"
+            variant="drawer"
+            @navigate="tocOpen = false"
+          />
         </div>
       </div>
     </Transition>

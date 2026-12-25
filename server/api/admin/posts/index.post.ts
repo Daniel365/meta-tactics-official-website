@@ -1,4 +1,4 @@
-import { BOARDS, POST_TYPES, ACCESSES, POST_STATUSES, type Board, type PostType, type Access, type PostStatus } from '../../../utils/content'
+import { BOARDS, POST_TYPES, ACCESSES, POST_STATUSES, resolvePostSeries, type Board, type PostType, type Access, type PostStatus } from '../../../utils/content'
 import { pick } from '../../../utils/enum'
 import { slugify, str } from '../../../utils/validate'
 
@@ -11,11 +11,13 @@ export default defineEventHandler(async (event) => {
   if (db.prepare('SELECT id FROM posts WHERE slug = ?').get(slug))
     slug = `${slug}-${Date.now().toString(36).slice(-4)}`
   const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS n FROM posts').get() as { n: number }).n
+  // 系列归属：seriesId / series_id 均可，校验存在且与合集一致；只给系列时合集以系列为准
+  const { seriesId, collectionId } = resolvePostSeries(body, Number(body?.collectionId) || null, db)
   const r = db
     .prepare(
-      `INSERT INTO posts(slug, title, summary, board, category_id, collection_id, type, access, price,
+      `INSERT INTO posts(slug, title, summary, board, category_id, collection_id, series_id, type, access, price,
                          preview, body, media_url, cover, duration, preview_seconds, status, sort, chapter_no)
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       slug,
@@ -23,7 +25,8 @@ export default defineEventHandler(async (event) => {
       str(body?.summary, '摘要', { max: 400 }),
       pick(body?.board, BOARDS, 'wiki' as Board),
       Number(body?.categoryId) || null,
-      Number(body?.collectionId) || null,
+      collectionId,
+      seriesId,
       pick(body?.type, POST_TYPES, 'article' as PostType),
       pick(body?.access, ACCESSES, 'free' as Access),
       Math.max(0, Number(body?.price) || 0),
@@ -37,5 +40,5 @@ export default defineEventHandler(async (event) => {
       sort,
       Math.max(0, Number(body?.chapterNo) || 0),
     )
-  return { id: Number(r.lastInsertRowid), slug }
+  return { id: Number(r.lastInsertRowid), slug, collectionId, seriesId }
 })

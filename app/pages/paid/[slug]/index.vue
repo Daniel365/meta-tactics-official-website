@@ -10,6 +10,8 @@
  * 付费判定全部由服务端做：/api/posts/:slug 未解锁时 body 为空、只给 preview，
  * /api/paid/:slug 校验 entitlement 才下发全文。前端只负责把这两种状态画出来。
  */
+import { groupChaptersBySeries } from '~/utils/contentGroups'
+
 const route = useRoute()
 const slug = route.params.slug as string
 const chapterSlug = route.params.chapter as string | undefined
@@ -17,11 +19,14 @@ const chapterSlug = route.params.chapter as string | undefined
 type TocItem = {
   id: number; slug: string; title: string; type: string; chapter_no: number | null
   duration: number; chars: number; effectiveAccess: 'free' | 'paid'; access: string
+  series_id?: number | null; seriesId?: number | null; series_title?: string | null
 }
 type CollectionDetail = {
   id: number; slug: string; title: string; subtitle: string; summary: string
   board: string; access: string; price: number; cover: string
   posts: TocItem[]; postCount: number; minutes: number; duration: number
+  /** 章程 v5 P5：系列分组（后端未落地时缺失，适配层回落平铺旧行为） */
+  series?: { id: number; slug?: string; title: string; subtitle?: string; sort?: number; posts?: TocItem[] }[]
 }
 
 const { data: coll, error: collErr } = await useFetch<CollectionDetail>(
@@ -30,7 +35,10 @@ const { data: coll, error: collErr } = await useFetch<CollectionDetail>(
 )
 if (collErr.value || !coll.value) throw createError({ statusCode: 404, message: '这个专题不存在', fatal: true })
 
-const toc = computed(() => coll.value?.posts ?? [])
+/* 三级目录：合集 → 系列（可折叠）→ 章；series_id 全空时适配层给单个未分组组 = 旧平铺 */
+const grouped = computed(() => groupChaptersBySeries(coll.value as any))
+const toc = computed(() => grouped.value.flat as unknown as TocItem[])
+const seriesCount = computed(() => grouped.value.groups.filter((g) => !g.isUngrouped).length)
 /* 整部都付费时，逐章挂「付费」徽标是噪音 —— 目录头统一提示一次就够了 */
 const allPaid = computed(() => toc.value.length > 0 && toc.value.every((c) => c.effectiveAccess === 'paid'))
 const isCourse = computed(() => route.path.startsWith('/courses'))
@@ -100,14 +108,22 @@ async function onUnlocked() {
   await Promise.all([renderBody(), renderPreview()])
 }
 
-/* 翻章 */
+/* 翻章：按 flat 全合集顺序，系列末章的下一章自然衔接到下一系列首章 */
 const idx = computed(() => (current.value ? toc.value.findIndex((c) => c.id === current.value!.id) : -1))
 const prev = computed(() => (idx.value > 0 ? toc.value[idx.value - 1] : null))
 const next = computed(() => (idx.value >= 0 && idx.value < toc.value.length - 1 ? toc.value[idx.value + 1] : null))
+function seriesTitleOf(c: TocItem | null | undefined) {
+  if (!c) return null
+  return grouped.value.groups.find((g) => g.chapters.some((x) => x.id === c.id))?.title ?? null
+}
+const currentSeries = computed(() => seriesTitleOf(current.value))
+const prevSeries = computed(() => seriesTitleOf(prev.value))
+const nextSeries = computed(() => seriesTitleOf(next.value))
 
 function chapterHref(c: TocItem) {
   return isCourse.value ? `/courses/${slug}/${c.slug}` : `/paid/${slug}/${c.slug}`
 }
+const tocHref = (c: any) => chapterHref(c as TocItem)
 function go(c?: TocItem | null) {
   if (c) navigateTo(chapterHref(c))
 }
@@ -160,6 +176,7 @@ useHead({
       <p v-if="coll?.subtitle" class="pd-sub">{{ coll.subtitle }}</p>
 
       <ul class="pd-meta">
+        <li v-if="seriesCount">{{ seriesCount }} 个系列</li>
         <li>{{ coll?.postCount }} {{ isCourse ? '课时' : '章' }}</li>
         <li>约 {{ coll?.minutes }} 分钟</li>
         <li v-if="coll?.duration">{{ fmtDuration(coll.duration) }}</li>
@@ -179,32 +196,21 @@ useHead({
           {{ isCourse ? '课时' : '目录' }}
           <span v-if="allPaid" class="pd-toc__allpaid">全部需付费解锁</span>
         </p>
-        <ol class="pd-toc__list">
-          <li v-for="(c, i) in toc" :key="c.id">
-            <NuxtLink
-              :to="chapterHref(c)"
-              class="pd-toc__item"
-              :class="{ 'is-active': c.id === current?.id }"
-            >
-              <span class="pd-toc__no">{{ String(i + 1).padStart(2, '0') }}</span>
-              <span class="pd-toc__body">
-                <span class="pd-toc__title">{{ c.title }}</span>
-                <span class="pd-toc__sub">
-                  <span v-if="c.type !== 'article'" class="pd-badge">{{ c.type === 'video' ? '视频' : '音频' }}</span>
-                  <span v-if="c.effectiveAccess === 'paid' && !allPaid" class="pd-badge pd-badge--paid">付费</span>
-                  <span v-if="c.duration" class="pd-toc__dur">{{ fmtDuration(c.duration) }}</span>
-                </span>
-              </span>
-            </NuxtLink>
-          </li>
-        </ol>
+        <SeriesToc
+          :groups="grouped.groups"
+          :current-slug="current?.slug"
+          :href-for="tocHref"
+          variant="toc"
+          show-badges
+          :all-paid="allPaid"
+        />
       </nav>
 
       <!-- 右：正文 -->
       <article v-if="current" class="pd-read">
         <div class="pd-read__head">
           <p class="pd-read__kicker">
-            第 {{ (idx + 1) }} 篇 / 共 {{ toc.length }}
+            <template v-if="currentSeries">{{ currentSeries }} · </template>第 {{ (idx + 1) }} 篇 / 共 {{ toc.length }}
           </p>
           <h2 class="pd-read__title">{{ current.title }}</h2>
         </div>
@@ -269,11 +275,11 @@ useHead({
 
         <nav class="rd-pager" aria-label="翻章">
           <button type="button" class="rd-pager__btn" :disabled="!prev" @click="go(prev)">
-            <span class="rd-pager__dir">← 上一篇</span>
+            <span class="rd-pager__dir">← 上一篇<template v-if="prevSeries && prevSeries !== currentSeries"> · {{ prevSeries }}</template></span>
             <span class="rd-pager__title">{{ prev?.title ?? '已经是第一篇' }}</span>
           </button>
           <button type="button" class="rd-pager__btn rd-pager__btn--next" :disabled="!next" @click="go(next)">
-            <span class="rd-pager__dir">下一篇 →</span>
+            <span class="rd-pager__dir"><template v-if="nextSeries && nextSeries !== currentSeries">{{ nextSeries }} · </template>下一篇 →</span>
             <span class="rd-pager__title">{{ next?.title ?? '这一部读完了' }}</span>
           </button>
         </nav>

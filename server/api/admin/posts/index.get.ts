@@ -6,6 +6,8 @@ export default defineEventHandler((event) => {
   return listPosts({
     board: (q.board as Board) || undefined,
     collection: (q.collection as string) || undefined,
+    series: (q.series as string) || undefined,
+    seriesId: Number(q.seriesId) || undefined,
     category: (q.category as string) || undefined,
     type: (q.type as PostType) || undefined,
     status: (q.status as string) || undefined,
