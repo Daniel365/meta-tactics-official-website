@@ -85,9 +85,6 @@ main.card-page .card-stage {
 .card-stage__glass-orb--a { width: 520px; height: 520px; right: 4%; top: 18%; background: radial-gradient(circle, var(--glass-bloom), transparent 70%); }
 .card-stage__glass-orb--b { width: 420px; height: 420px; right: 26%; top: 52%; background: radial-gradient(circle, color-mix(in oklab, var(--card-accent) 8%, transparent), transparent 70%); }
 .card-stage__stars { position: absolute !important; inset: 0; z-index: 0 !important; width: 100%; height: 100%; pointer-events: none; }
-/* 粒子千变万化：与星河同层，压在玻璃卡与文字后面，永不挡点击 */
-.particle-morph { position: absolute !important; inset: 0; z-index: 0 !important; pointer-events: none; overflow: hidden; }
-.particle-morph__canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .card-page[data-theme='dark'] .card-stage::before { opacity: .08; }
 .card-page[data-theme='dark'] .card-stage::after { opacity: .9; }
 .card-page[data-theme='light'] .card-stage::before { opacity: .9; }

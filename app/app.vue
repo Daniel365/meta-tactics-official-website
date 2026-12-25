@@ -45,6 +45,8 @@ useHead({
 </script>
 
 <template>
+    <!-- 全站蜘蛛网交织层：官网前台全页面，后台不挂 -->
+    <SiteWeb v-if="!route.path.startsWith('/admin')" />
     <SiteHeader v-if="chrome" />
     <AppToaster />
     <NuxtLayout>

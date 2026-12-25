@@ -261,8 +261,6 @@ useHead({
       <SunField v-else class="card-stage__stars" :core="{ x: 0.7, y: 0.36 }" />
       <span class="card-stage__glass-orb card-stage__glass-orb--a" aria-hidden="true" />
       <span class="card-stage__glass-orb card-stage__glass-orb--b" aria-hidden="true" />
-      <!-- 细粒子氛围层：与底层星河/日光同色融合，前景星尘景深，压在玻璃卡后面 -->
-      <ParticleMorph :theme="theme" />
 
       <!-- 顶栏 -->
       <div class="card-top">
