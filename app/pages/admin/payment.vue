@@ -109,6 +109,12 @@ async function importJson() {
   finally { jsonBusy.value = false }
 }
 const ACTION_LABEL: Record<string, string> = { update: '将更新', keep: '保留原密钥', unchanged: '无变化' }
+/* JSON 弹窗 Esc 关闭，与其他抽屉/搜索一致 */
+function onJsonKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && jsonOpen.value) jsonOpen.value = false
+}
+onMounted(() => window.addEventListener('keydown', onJsonKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onJsonKey))
 </script>
 
 <template>
@@ -155,7 +161,7 @@ const ACTION_LABEL: Record<string, string> = { update: '将更新', keep: '保�
     </section>
 
     <div v-if="jsonOpen" class="pay-mask" @click.self="jsonOpen = false">
-      <div class="pay-dialog" role="dialog" aria-label="支付配置 JSON 导入导出">
+      <div class="pay-dialog" role="dialog" aria-modal="true" aria-label="支付配置 JSON 导入导出">
         <header class="pay-dialog__head">
           <h2>支付配置 JSON</h2>
           <Button variant="ghost" size="sm" aria-label="关闭" @click="jsonOpen = false"><X /></Button>

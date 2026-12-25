@@ -277,10 +277,10 @@ useHead({
                 </li>
               </ul>
 
-              <!-- 在线支付：渠道未开通时组件不渲染，保持下方手工凭证通道 -->
+              <!-- 在线支付收银台始终展示；渠道未开通时禁用明示，下方手工凭证通道保留 -->
               <PaidCheckout :options="checkoutOptions" @unlocked="onUnlocked" />
               <PaidLogin @unlocked="onUnlocked" />
-              <p class="pd-wall__note">在线支付后自动解锁；购买后凭凭证进入，已有凭证直接输入即可。</p>
+              <p class="pd-wall__note">付款成功后自动解锁；已有购买凭证直接输入即可。</p>
             </div>
           </div>
         </template>

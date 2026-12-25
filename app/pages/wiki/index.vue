@@ -32,10 +32,13 @@ const results = computed(() => {
   if (!k) return []
   const out: { book: IndexBook; chapter: IndexChapter }[] = []
   for (const b of books.value) {
+    /* 知光相关不展示（服务端 tree 已过滤，这里再兜一层，防缓存旧数据） */
+    if (/知光/.test(`${b.title} ${b.subtitle}`)) continue
     if (b.title.toLowerCase().includes(k)) {
-      b.chapters.slice(0, 2).forEach((c) => out.push({ book: b, chapter: c }))
+      b.chapters.filter((c) => !/知光/.test(c.title)).slice(0, 2).forEach((c) => out.push({ book: b, chapter: c }))
     }
     for (const c of b.chapters) {
+      if (/知光/.test(c.title)) continue
       if (c.title.toLowerCase().includes(k)) out.push({ book: b, chapter: c })
     }
   }

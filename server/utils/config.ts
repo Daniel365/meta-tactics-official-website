@@ -1,17 +1,20 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { useDb } from './db'
 
 /**
  * 配置中心：运行时配置进 DB，后台 /admin/config 专门维护，改完热生效（每次读取都查 DB）。
  *
  * 分工（与元弈梦媒 / 元弈网关同一原则）：
- * - .env 只留引导项：端口 / 主机、DB 路径、加密主密钥、初始管理员应急口令、NODE_ENV。
+ * - .env 只留引导项：端口 / 主机、DB 路径、初始管理员应急口令、NODE_ENV。
  *   这些在配置页只读明示（是否已配置、来源），改动需重启，不进 DB（鸡生蛋 / 安全边界）。
  * - 其余运行时配置全部登记在下面的注册表里：分组、类型校验、默认值、env 回落名。
  *   读取顺序：DB（后台改过）> env 回落（旧部署兼容）> 注册表默认值；来源在后台明示。
- * - 敏感项（secret）以 AES-256-GCM 加密落库，主密钥来自引导项
- *   CONFIG_ENCRYPTION_KEY（或退回 ADMIN_SESSION_SECRET）；两者都没配时拒绝保存敏感项，
- *   明说原因，绝不明文落库、不用硬编码密钥。回显一律脱敏（只露末 4 位）。
+ * - 敏感项（secret）以 AES-256-GCM 加密落库。主密钥优先取 env
+ *   CONFIG_ENCRYPTION_KEY / ADMIN_SESSION_SECRET（旧部署兼容）；都没配时自动生成
+ *   本机密钥文件（DB 同目录 config-master.key，0600、.data 已 gitignore），
+ *   不要求用户填 env。绝不明文落库、不用硬编码密钥。回显一律脱敏（只露末 4 位）。
  * - 每次变更写 config_audit（旧值 / 新值，敏感项脱敏），后台可查最近 50 条。
  *
  * 加一项新配置 = 在 CONFIG_DEFS 里多登记一条 + 业务代码改读 cfgString/cfgNumber/cfgBool，
@@ -235,7 +238,7 @@ export const CONFIG_DEFS: ConfigDef[] = [
   },
   {
     key: 'payment.wechat.enabled', group: 'payment', label: '微信支付开关', type: 'boolean',
-    description: '默认关。官网独立商户号/AppID、平台公钥与回调地址全部齐备后再开；未开或缺项时收银台不展示、不假下单。',
+    description: '默认关。官网独立商户号/AppID、平台公钥与回调地址全部齐备后再开；未开或缺项时收银台入口禁用明示、不假下单。',
     defaultValue: false,
   },
   { key: 'payment.wechat.app_id', group: 'payment', label: '微信 AppID', type: 'string', description: '官网商户绑定的 AppID。', defaultValue: '', allowEmpty: true, maxLength: 100 },
@@ -248,7 +251,7 @@ export const CONFIG_DEFS: ConfigDef[] = [
   { key: 'payment.wechat.notify_url', group: 'payment', label: '微信回调地址 notify_url', type: 'url', description: '公网 HTTPS 地址，指向本站 /api/paid/notify/wechat（例：https://你的域名/api/paid/notify/wechat）。缺它渠道不算可用。', defaultValue: '', allowEmpty: true, maxLength: 500, placeholder: 'https://example.com/api/paid/notify/wechat' },
   {
     key: 'payment.alipay.enabled', group: 'payment', label: '支付宝开关', type: 'boolean',
-    description: '默认关。官网独立支付宝应用与回调地址全部齐备后再开；未开或缺项时收银台不展示、不假下单。',
+    description: '默认关。官网独立支付宝应用与回调地址全部齐备后再开；未开或缺项时收银台入口禁用明示、不假下单。',
     defaultValue: false,
   },
   { key: 'payment.alipay.app_id', group: 'payment', label: '支付宝 AppID', type: 'string', description: '官网独立支付宝应用 AppID。', defaultValue: '', allowEmpty: true, maxLength: 100 },
@@ -292,16 +295,53 @@ function ensureConfigTables() {
 
 /* ---------------------------------------------------------- 敏感项加密 */
 
-/** 加密主密钥是引导项，只从 .env 读；没配就返回 null，敏感项拒绝落库。 */
+/**
+ * 加密主密钥：env 已配则用 env（旧部署的密文继续可解）；
+ * 没配则自动生成本机密钥文件（与 DB 同目录，0600），用户不用填 env。
+ * 文件不可写/不可读时返回 null，敏感项拒绝落库并明示。
+ */
+let cachedLocalSecret: string | null = null
+function localMasterSecret(): string | null {
+  if (cachedLocalSecret) return cachedLocalSecret
+  try {
+    const dbPath = process.env.WIKI_DB || resolve(process.cwd(), '.data/wiki.db')
+    const keyPath = resolve(dirname(dbPath), 'config-master.key')
+    if (existsSync(keyPath)) {
+      const existing = readFileSync(keyPath, 'utf8').trim()
+      if (existing.length >= 32) {
+        cachedLocalSecret = existing
+        return existing
+      }
+    }
+    const generated = randomBytes(32).toString('base64url')
+    mkdirSync(dirname(keyPath), { recursive: true })
+    try {
+      writeFileSync(keyPath, `${generated}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+      cachedLocalSecret = generated
+    } catch {
+      /* 并发首启另一进程已生成：读现成的，不覆盖 */
+      const existing = readFileSync(keyPath, 'utf8').trim()
+      if (existing.length < 32) return null
+      cachedLocalSecret = existing
+    }
+    try { chmodSync(keyPath, 0o600) } catch { /* 权限收紧失败不阻断，文件本身在 .data 内 */ }
+    return cachedLocalSecret
+  } catch {
+    return null
+  }
+}
 function masterKey(): { key: Buffer; sourceEnv: string } | null {
   const fromConfig = process.env.CONFIG_ENCRYPTION_KEY || ''
   const fromSession = process.env.ADMIN_SESSION_SECRET || ''
-  const secret = fromConfig || fromSession
+  const secret = fromConfig || fromSession || localMasterSecret() || ''
   if (!secret) return null
   const key = Buffer.from(
     hkdfSync('sha256', secret, 'meta-tactics-official-website', 'config-entries-v1', 32),
   )
-  return { key, sourceEnv: fromConfig ? 'CONFIG_ENCRYPTION_KEY' : 'ADMIN_SESSION_SECRET' }
+  return {
+    key,
+    sourceEnv: fromConfig ? 'CONFIG_ENCRYPTION_KEY' : fromSession ? 'ADMIN_SESSION_SECRET' : '本机自动生成的密钥文件',
+  }
 }
 
 export function configEncryptionStatus() {
@@ -314,7 +354,7 @@ function encryptSecret(plain: string): string {
   if (!m) {
     throw createError({
       statusCode: 400,
-      message: '敏感配置需要加密主密钥：请先在 .env 设置 CONFIG_ENCRYPTION_KEY（或 ADMIN_SESSION_SECRET）并重启，再回来保存',
+      message: '敏感配置加密主密钥不可用：本机密钥文件无法读写，请检查 .data 目录权限后重试',
     })
   }
   const iv = randomBytes(12)
@@ -469,8 +509,8 @@ function bootstrapItems() {
       process.env.NITRO_HOST || process.env.HOST || 'localhost（默认）', Boolean(process.env.NITRO_HOST || process.env.HOST)),
     item('bootstrap.wiki_db', '数据库路径 WIKI_DB', 'SQLite 文件位置，配置中心与全部业务数据都在这个库里，不能放进 DB 自举。改动需重启。',
       process.env.WIKI_DB || '.data/wiki.db（默认）', Boolean(process.env.WIKI_DB)),
-    item('bootstrap.config_encryption_key', '加密主密钥', '敏感配置的 AES-GCM 主密钥，取 CONFIG_ENCRYPTION_KEY，缺失时退回 ADMIN_SESSION_SECRET。只显示是否已配置，永不回显值。',
-      enc.configured ? `已配置（来源 ${enc.sourceEnv}）` : '未配置：敏感项暂不能保存到后台', enc.configured),
+    item('bootstrap.config_encryption_key', '加密主密钥', '敏感配置的 AES-GCM 主密钥：env 已配则用 env，没配自动生成本机密钥文件（DB 同目录 config-master.key），不用填 env。只显示来源，永不回显值；备份/迁移 DB 时请连密钥文件一起带走。',
+      enc.configured ? `已就绪（来源 ${enc.sourceEnv}）` : '不可用：本机密钥文件无法读写，敏感项暂不能保存', enc.configured),
     item('bootstrap.admin_session_secret', '会话签名密钥 ADMIN_SESSION_SECRET', '未配时以管理员密码哈希签名（改密即失效旧会话）。只显示是否已配置。',
       process.env.ADMIN_SESSION_SECRET ? '已配置' : '未配置（用密码哈希签名）', Boolean(process.env.ADMIN_SESSION_SECRET)),
     item('bootstrap.admin_token', '初始管理员应急口令', 'ADMIN_TOKEN / NUXT_ADMIN_TOKEN 应急登录通道的口令本体；开关在上方「登录与会话」里热生效，口令本身只在 .env。',

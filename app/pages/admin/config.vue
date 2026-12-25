@@ -123,7 +123,7 @@ useHead({ title: '后台 · 配置中心' })
         <p class="cfg-lead">
           运行时配置都在这里维护，保存即热生效，不用改 env 文件、不用重启。
           读取顺序：后台配置（DB）&gt; env 回落 &gt; 默认值，每项都标了当前来源。
-          端口、数据库路径、加密主密钥等引导项只在 .env，见页面底部只读区。
+          端口、数据库路径等引导项见只读区；加密主密钥自动生成在本机，不用填 env。
         </p>
       </div>
       <div class="cfg-actions">
@@ -143,9 +143,8 @@ useHead({ title: '后台 · 配置中心' })
 
     <p v-if="data && !data.encryption.configured" class="cfg-warn" role="alert">
       <KeyRound class="inline size-4" />
-      加密主密钥未配置：敏感项（API Key / Token）暂时不能保存到后台。
-      请在 .env 设置 CONFIG_ENCRYPTION_KEY（或 ADMIN_SESSION_SECRET）并重启一次，之后敏感项加密落库、脱敏回显。
-      非敏感项不受影响。
+      加密主密钥不可用：本机密钥文件无法读写，敏感项（API Key / Token）暂时不能保存到后台。
+      请检查服务器 .data 目录权限后刷新；非敏感项不受影响。
     </p>
     <p v-else-if="data" class="cfg-ok">
       <ShieldCheck class="inline size-4" />
@@ -198,7 +197,7 @@ useHead({ title: '后台 · 配置中心' })
             :id="`cfg-${item.key}`"
             v-model="drafts[item.key]"
             autocomplete="new-password"
-            :placeholder="item.decryptError ? '已保存值无法解密，请重新填写' : item.configured ? `已配置 ${item.value}，留空不改` : '未配置，填写后加密保存'" 
+            :placeholder="item.decryptError ? '已保存值无法解密，请重新填写' : item.configured ? `已配置 ${item.value}，留空不改` : '未配置，填写后加密保存'"
           />
           <Input
             v-else-if="item.type === 'number'"
@@ -228,7 +227,7 @@ useHead({ title: '后台 · 配置中心' })
     <section v-show="selectedGroup === '__bootstrap'" class="cfg-card">
       <header class="cfg-card__head">
         <h2>引导项（.env，只读）</h2>
-        <p>端口、数据库、加密主密钥、初始管理员应急口令只能在 .env 维护，改动需重启；这里只明示状态，密钥永不回显。</p>
+        <p>端口、数据库、初始管理员应急口令等引导项只明示状态；加密主密钥自动生成在本机密钥文件，不用填 env，永不回显。</p>
       </header>
       <div v-for="b in data?.bootstrap ?? []" :key="b.key" class="cfg-row">
         <div class="cfg-row__meta">

@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
   password_hash TEXT NOT NULL,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
-); 
+);
 
 CREATE TABLE IF NOT EXISTS modules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -443,7 +443,11 @@ const WIKI_HIDDEN_SLUGS = new Set([
   'private-domain-manual', 'private-domain-camp', 'redbook-traffic',
 ])
 function isWikiHidden(b: any) {
-  return WIKI_HIDDEN_SLUGS.has(b.slug) || /知光共创|共创199|共创操盘/.test(`${b.title ?? ''} ${b.subtitle ?? ''}`)
+  return WIKI_HIDDEN_SLUGS.has(b.slug) || /知光|共创199|共创操盘/.test(`${b.title ?? ''} ${b.subtitle ?? ''}`)
+}
+/** 章节标题带知光字样的也不进书架/搜索（如流量操盘下的知光入门章），数据保留、付费侧不受影响 */
+function isWikiHiddenChapter(c: any) {
+  return /知光/.test(String(c.title ?? ''))
 }
 
 /** 知识库总览：专题 + 章节标题 + 阅读时长估算（500 字 / 分钟），给前台书架和搜索用 */
@@ -451,7 +455,7 @@ export function wikiIndex(db = useDb()) {
   const books = listBooks(db).filter((b: any) => b.published === 1 && !isWikiHidden(b)) as any[]
   const stmt = db.prepare('SELECT id, position, title, length(md) AS chars FROM chapters WHERE book_id = ? ORDER BY position, id')
   return books.map((b) => {
-    const chapters = (stmt.all(b.id) as any[]).map((c) => ({
+    const chapters = (stmt.all(b.id) as any[]).filter((c) => !isWikiHiddenChapter(c)).map((c) => ({
       id: c.id,
       position: c.position,
       title: c.title,

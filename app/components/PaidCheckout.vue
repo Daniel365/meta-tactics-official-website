@@ -2,8 +2,8 @@
 /**
  * 在线支付收银台（PAY4）：选商品档位 + 购买凭证邮箱 + 微信/支付宝建单。
  *
- * - 渠道可用性以 /api/paid/channels 为准：未开通的渠道不展示，
- *   两个都没开通时整块不渲染（付费墙保持手工凭证文案，不假装能在线付）。
+ * - 渠道可用性以 /api/paid/channels 为准：入口始终展示（选档位/填邮箱/选渠道），
+ *   未开通时渠道与支付按钮禁用并明示，不假下单；已有凭证走下方手工通道。
  * - 金额只展示、后端核价：前端不传金额，建单后以订单快照金额为准。
  * - 微信展示 code_url 二维码并轮询订单；支付宝跳转收银台（新开页保留本页轮询，
  *   同页跳转回来也能凭 sessionStorage 恢复轮询）。
@@ -25,9 +25,19 @@ type OrderResp = {
 const props = defineProps<{ options: CheckoutOption[] }>()
 const emit = defineEmits<{ unlocked: [] }>()
 
-const channels = ref<ChannelState[]>([])
-const channelsLoaded = ref(false)
+/* SSR 就取渠道状态，付费墙首屏即有收银台入口，不等客户端挂载 */
+const { data: channelsData } = await useFetch<{ channels: ChannelState[] }>('/api/paid/channels', {
+  key: 'paid-channels',
+  default: () => ({ channels: [] as ChannelState[] }),
+})
+const channels = computed<ChannelState[]>(() => channelsData.value?.channels ?? [])
 const available = computed(() => channels.value.filter((c) => c.available))
+/* 未开通也展示微信/支付宝两档（禁用），让入口形态完整、不误以为没有收银台 */
+const displayChannels = computed<ChannelState[]>(() =>
+  available.value.length
+    ? available.value
+    : [{ channel: 'wechat', available: false }, { channel: 'alipay', available: false }],
+)
 const channel = ref<'wechat' | 'alipay'>('wechat')
 const optionIdx = ref(0)
 const email = ref('')
@@ -47,17 +57,9 @@ function yuan(fen: number) {
 }
 const selected = computed(() => props.options[optionIdx.value] ?? props.options[0])
 
-onMounted(async () => {
-  try {
-    const r = await $fetch<{ channels: ChannelState[] }>('/api/paid/channels')
-    channels.value = r.channels ?? []
-    const first = available.value[0]
-    if (first) channel.value = first.channel
-  } catch {
-    channels.value = []
-  } finally {
-    channelsLoaded.value = true
-  }
+onMounted(() => {
+  const first = available.value[0]
+  if (first) channel.value = first.channel
   // 支付宝同页跳转回来：恢复未完成订单的轮询
   try {
     const saved = sessionStorage.getItem(PENDING_KEY)
@@ -181,8 +183,9 @@ function resetOrder() {
 </script>
 
 <template>
-  <div v-if="channelsLoaded && available.length && options.length" class="pd-checkout">
+  <div v-if="options.length" class="pd-checkout">
     <p class="pd-checkout__title">在线支付</p>
+    <p v-if="!available.length && !order" class="pd-checkout__closed">在线支付渠道尚未开通，暂时不能在这里付款；已有购买凭证可在下方直接输入解锁，开通后这里可直接微信 / 支付宝付款。</p>
 
     <div v-if="options.length > 1 && !order" class="pd-checkout__opts" role="radiogroup" aria-label="购买档位">
       <button
@@ -213,21 +216,21 @@ function resetOrder() {
       />
       <div class="pd-checkout__channels" role="radiogroup" aria-label="支付方式">
         <button
-          v-for="c in available"
+          v-for="c in displayChannels"
           :key="c.channel"
           type="button"
           class="pd-checkout__channel"
           :class="[`is-${c.channel}`, { 'is-on': channel === c.channel }]"
           role="radio"
           :aria-checked="channel === c.channel"
-          :disabled="busy"
+          :disabled="busy || c.available === false"
           @click="channel = c.channel"
         >
           {{ c.channel === 'wechat' ? '微信支付' : '支付宝' }}
         </button>
       </div>
-      <button type="button" class="pd-checkout__pay" :disabled="busy" @click="submit">
-        {{ busy ? '下单中…' : `支付 ${selected ? yuan(selected.priceFen) : ''}` }}
+      <button type="button" class="pd-checkout__pay" :disabled="busy || available.length === 0" @click="submit">
+        {{ available.length === 0 ? '在线支付尚未开通' : busy ? '下单中…' : `支付 ${selected ? yuan(selected.priceFen) : ''}` }}
       </button>
     </template>
 
@@ -266,6 +269,8 @@ function resetOrder() {
   text-align: left;
 }
 .pd-checkout__title { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+.pd-checkout__closed { margin: 0 0 12px; font-size: 13px; line-height: 1.6; opacity: 0.75; }
+.pd-checkout__channel:disabled { opacity: 0.45; cursor: not-allowed; }
 .pd-checkout__opts { display: grid; gap: 8px; margin-bottom: 12px; }
 .pd-checkout__opt {
   display: flex; justify-content: space-between; align-items: center;
