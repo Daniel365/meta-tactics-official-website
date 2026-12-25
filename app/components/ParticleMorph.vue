@@ -2,8 +2,11 @@
 /**
  * Hero 细粒子氛围层：与底层氛围（暗色 GalaxyField 星河 / 亮色 SunField 日光）
  * 结合成一个效果——底层负责大结构辉光，本层负责前景细密星尘的景深与流动。
- * 不做形态轮换、不抢注意力：粒子沿斜向焦散带分布，缓慢漂移 + 呼吸闪烁，
- * 鼠标只做景深视差。颜色单一随主题：暗色暖金 / 亮色焦橙，
+ * 不做形态轮换：粒子沿斜向焦散带分布，缓慢漂移 + 呼吸闪烁。
+ * 鼠标是星核：所到之处粒子增亮聚拢、节点彼此连线交织成星空蜘蛛网，
+ * 轨迹留一串渐隐星尘；原生指针在 Hero 内换成光环星核（链接/按钮上放大）。
+ * 中景一颗 3D 点阵星球 + 倾斜轨道环：自动慢转，空白处拖拽可旋转（带惯性）。
+ * 颜色单一随主题：暗色暖金 / 亮色焦橙，
  * 与底层同色系，层次只靠透明度与粒径区分。
  *
  * 性能：2D canvas 方点批处理，分档粒子数 / DPR / 帧率，
@@ -14,6 +17,7 @@ const props = withDefaults(defineProps<{ theme?: 'dark' | 'light' }>(), { theme:
 
 const root = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLCanvasElement | null>(null)
+const cursorCanvas = ref<HTMLCanvasElement | null>(null)
 
 const THEME_COLOR = { dark: '#f2cf9b', light: '#c75b12' } as const
 
@@ -31,6 +35,8 @@ onMounted(() => {
   if (!el || !wrap) return
   const ctx = el.getContext('2d')
   if (!ctx) return
+  const cursorEl = cursorCanvas.value
+  const cctx = cursorEl?.getContext('2d') ?? null
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } }
@@ -80,6 +86,28 @@ onMounted(() => {
     drift[i] = 0.5 + Math.random()
   }
 
+  /* ---------- 3D 星球：球面点阵 + 三条轨道环 ---------- */
+  const SPHERE_N = coarse ? 520 : 950
+  const sx3 = new Float32Array(SPHERE_N)
+  const sy3 = new Float32Array(SPHERE_N)
+  const sz3 = new Float32Array(SPHERE_N)
+  for (let i = 0; i < SPHERE_N; i++) {
+    // Fibonacci 球面均匀分布
+    const yy = 1 - (i / (SPHERE_N - 1)) * 2
+    const rad = Math.sqrt(Math.max(0, 1 - yy * yy))
+    const theta = i * 2.399963
+    sx3[i] = Math.cos(theta) * rad
+    sy3[i] = yy
+    sz3[i] = Math.sin(theta) * rad
+  }
+  // 轨道环：半径倍率 / 倾角 / 相位速度 / 卫星位置
+  const orbits = [
+    { r: 1.55, tilt: 0.42, speed: 0.00016, sat: 0.7 },
+    { r: 1.95, tilt: -0.28, speed: -0.00011, sat: 2.6 },
+    { r: 2.35, tilt: 0.62, speed: 0.00007, sat: 4.4 },
+  ]
+  const planet = { rotY: 0.6, rotX: 0.32, velY: 0, velX: 0, dragging: false, lastX: 0, lastY: 0 }
+
   /* ---------- 布局 ---------- */
   let w = 1
   let h = 1
@@ -91,15 +119,70 @@ onMounted(() => {
     el!.width = Math.round(w * dpr)
     el!.height = Math.round(h * dpr)
     ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
+    if (cursorEl && cctx) {
+      cursorEl.width = Math.round(window.innerWidth * dpr)
+      cursorEl.height = Math.round(window.innerHeight * dpr)
+      cctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
   }
 
-  /* ---------- 鼠标景深视差（平滑跟随，不排斥、不抢戏） ---------- */
+  /* ---------- 鼠标星核：视差 + 所到之处星空显现交织 ---------- */
+  const finePointer = window.matchMedia('(pointer: fine)').matches
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
+  // mx/my 相对 Hero 的像素坐标（精确），sx/sy 平滑跟随（网的中心，带拖尾感）
+  const mouse = { mx: -9999, my: -9999, sx: -9999, sy: -9999, cx: -9999, cy: -9999, inside: false, presence: 0, interactive: false, speed: 0 }
+  const trail: { x: number; y: number; t: number }[] = []
+  let lastTrailX = -9999
+  let lastTrailY = -9999
   function onMove(e: PointerEvent) {
+    if (e.pointerType === 'touch') return
     const r = wrap!.getBoundingClientRect()
     pointer.tx = ((e.clientX - r.left) / Math.max(1, r.width) - 0.5) * 2
     pointer.ty = ((e.clientY - r.top) / Math.max(1, r.height) - 0.5) * 2
+    mouse.cx = e.clientX
+    mouse.cy = e.clientY
+    const inModal = !!(e.target as HTMLElement | null)?.closest?.('.dlg, .qr-modal')
+    const inside = !inModal && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+    if (inside && !mouse.inside) { mouse.sx = e.clientX - r.left; mouse.sy = e.clientY - r.top }
+    mouse.inside = inside
+    if (!inside) return
+    const nx = e.clientX - r.left
+    const ny = e.clientY - r.top
+    mouse.speed = Math.min(1, Math.hypot(nx - mouse.mx, ny - mouse.my) / 46)
+    mouse.mx = nx
+    mouse.my = ny
+    mouse.interactive = !!(e.target as HTMLElement | null)?.closest?.('a, button, [role="button"], input, textarea, select')
+    if (Math.hypot(nx - lastTrailX, ny - lastTrailY) > 16) {
+      trail.push({ x: nx, y: ny, t: performance.now() })
+      if (trail.length > 44) trail.shift()
+      lastTrailX = nx
+      lastTrailY = ny
+    }
   }
+  function onLeaveWindow() { mouse.inside = false }
+  function onDown(e: PointerEvent) {
+    if (e.pointerType === 'touch' || reduced) return
+    const r = wrap!.getBoundingClientRect()
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return
+    if ((e.target as HTMLElement | null)?.closest?.('a, button, [role="button"], input, textarea, select, .dlg, .qr-modal')) return
+    planet.dragging = true
+    planet.lastX = e.clientX
+    planet.lastY = e.clientY
+    planet.velY = 0
+    planet.velX = 0
+  }
+  function onDrag(e: PointerEvent) {
+    if (!planet.dragging) return
+    const dx = e.clientX - planet.lastX
+    const dy = e.clientY - planet.lastY
+    planet.lastX = e.clientX
+    planet.lastY = e.clientY
+    planet.rotY += dx * 0.008
+    planet.rotX = Math.max(-1.15, Math.min(1.15, planet.rotX + dy * 0.006))
+    planet.velY = dx * 0.008
+    planet.velX = dy * 0.006
+  }
+  function onUp() { planet.dragging = false }
 
   function draw(now: number) {
     const dark = props.theme === 'dark'
@@ -124,13 +207,139 @@ onMounted(() => {
       ctx!.fillRect(nx * w - R, ny * h - R, R * 2, R * 2)
     }
 
+    /* ---------- 3D 星球轨道（中景，压在星尘与星网之下） ---------- */
+    {
+      const cxp = w * 0.605
+      const cyp = h * 0.47
+      const R = Math.min(w, h) * 0.185
+      const cosY = Math.cos(planet.rotY)
+      const sinY = Math.sin(planet.rotY)
+      const cosX = Math.cos(planet.rotX)
+      const sinX = Math.sin(planet.rotX)
+      const project = (x: number, y: number, z: number) => {
+        const x1 = x * cosY + z * sinY
+        const z1 = -x * sinY + z * cosY
+        const y2 = y * cosX - z1 * sinX
+        const z2 = y * sinX + z1 * cosX
+        const persp = 3.2 / (3.2 - z2)
+        return { x: cxp + x1 * R * persp, y: cyp + y2 * R * persp, z: z2, persp }
+      }
+      // 星球辉光核
+      const core = ctx!.createRadialGradient(cxp, cyp, 0, cxp, cyp, R * 2.1)
+      core.addColorStop(0, color)
+      core.addColorStop(1, 'transparent')
+      ctx!.globalAlpha = dark ? 0.16 : 0.08
+      ctx!.fillStyle = core
+      ctx!.fillRect(cxp - R * 2.1, cyp - R * 2.1, R * 4.2, R * 4.2)
+      // 轨道环（后半先画、球体、再前半，营造穿插的宇宙感）
+      const ringPts = orbits.map((o) => {
+        const pts: { x: number; y: number; z: number }[] = []
+        for (let i = 0; i <= 140; i++) {
+          const t = (i / 140) * Math.PI * 2
+          const lx = Math.cos(t) * o.r
+          const lz = Math.sin(t) * o.r
+          const ly = Math.sin(t) * Math.sin(o.tilt) * o.r * 0.55
+          pts.push(project(lx, ly, lz * Math.cos(o.tilt)))
+        }
+        return pts
+      })
+      const drawRingHalf = (front: boolean) => {
+        ctx!.strokeStyle = color
+        ctx!.lineWidth = 1
+        for (const pts of ringPts) {
+          for (let i = 1; i < pts.length; i++) {
+            const z = (pts[i].z + pts[i - 1].z) / 2
+            if ((z > 0) !== front) continue
+            ctx!.globalAlpha = (dark ? 0.3 : 0.22) * (0.45 + 0.55 * Math.min(1, Math.abs(z) / 2))
+            ctx!.beginPath()
+            ctx!.moveTo(pts[i - 1].x, pts[i - 1].y)
+            ctx!.lineTo(pts[i].x, pts[i].y)
+            ctx!.stroke()
+          }
+        }
+      }
+      drawRingHalf(false)
+      // 球面点阵：正面亮、背面隐
+      ctx!.fillStyle = color
+      for (let i = 0; i < SPHERE_N; i++) {
+        const q = project(sx3[i], sy3[i], sz3[i])
+        const front = (q.z + 1) / 2
+        ctx!.globalAlpha = (dark ? 0.85 : 0.7) * (0.06 + front * front * 0.94)
+        const s = (0.7 + front * 1.5) * q.persp
+        ctx!.fillRect(q.x - s / 2, q.y - s / 2, s, s)
+      }
+      // 经纬亮线：赤道与一条经线随球转，读得出旋转
+      ctx!.strokeStyle = color
+      ctx!.lineWidth = 1
+      for (const [kind, off] of [['lat', 0], ['lon', 0]] as const) {
+        ctx!.globalAlpha = dark ? 0.28 : 0.2
+        ctx!.beginPath()
+        for (let i = 0; i <= 90; i++) {
+          const t = (i / 90) * Math.PI * 2
+          const q = kind === 'lat' ? project(Math.cos(t), off, Math.sin(t)) : project(Math.cos(t), Math.sin(t), off)
+          if (i === 0) ctx!.moveTo(q.x, q.y)
+          else ctx!.lineTo(q.x, q.y)
+        }
+        ctx!.stroke()
+      }
+      drawRingHalf(true)
+      // 轨道卫星：沿环运行的亮星 + 柔晕
+      orbits.forEach((o, oi) => {
+        const t = o.sat + (reduced ? 0 : now * o.speed) + planet.rotY * 0.35
+        const lx = Math.cos(t) * o.r
+        const lz = Math.sin(t) * o.r
+        const ly = Math.sin(t) * Math.sin(o.tilt) * o.r * 0.55
+        const q = project(lx, ly, lz * Math.cos(o.tilt))
+        const front = Math.min(1, Math.max(0.25, (q.z + 2) / 3))
+        ctx!.globalAlpha = 0.18 * front
+        ctx!.fillStyle = color
+        ctx!.beginPath()
+        ctx!.arc(q.x, q.y, 9 - oi * 1.5, 0, Math.PI * 2)
+        ctx!.fill()
+        ctx!.globalAlpha = Math.min(1, front + 0.25)
+        ctx!.beginPath()
+        ctx!.arc(q.x, q.y, 2.6 - oi * 0.4, 0, Math.PI * 2)
+        ctx!.fill()
+      })
+      ctx!.globalAlpha = 1
+    }
+
+    // 鼠标星核辉光：所到之处先亮起一团星空
+    const presence = reduced ? 0 : mouse.presence
+    const REVEAL_R = 195
+    if (presence > 0.01) {
+      const g = ctx!.createRadialGradient(mouse.sx, mouse.sy, 0, mouse.sx, mouse.sy, REVEAL_R)
+      g.addColorStop(0, color)
+      g.addColorStop(1, 'transparent')
+      ctx!.globalAlpha = (dark ? 0.13 : 0.07) * presence
+      ctx!.fillStyle = g
+      ctx!.fillRect(mouse.sx - REVEAL_R, mouse.sy - REVEAL_R, REVEAL_R * 2, REVEAL_R * 2)
+    }
+
     ctx!.fillStyle = color
     const baseAlpha = dark ? 0.8 : 0.62
+    // 交织节点：稀疏子集，鼠标附近的收集起来连线
+    const nodes: { x: number; y: number; dist: number }[] = []
     for (let i = 0; i < active; i++) {
       const d = depth[i]
       // 视差：近景动得多、远景几乎不动
-      const x = px[i] * w - pointer.x * (2 + d * 14)
-      const y = py[i] * h - pointer.y * (1.5 + d * 9)
+      let x = px[i] * w - pointer.x * (2 + d * 14)
+      let y = py[i] * h - pointer.y * (1.5 + d * 9)
+      // 星空显现：离鼠标越近越亮、越大，并被轻轻吸向星核
+      let reveal = 0
+      if (presence > 0.01) {
+        const dx = mouse.sx - x
+        const dy = mouse.sy - y
+        if (Math.abs(dx) < REVEAL_R && Math.abs(dy) < REVEAL_R) {
+          const dist = Math.hypot(dx, dy)
+          if (dist < REVEAL_R) {
+            reveal = (1 - dist / REVEAL_R) * presence
+            const pull = reveal * reveal * 9
+            if (dist > 1) { x += (dx / dist) * pull; y += (dy / dist) * pull }
+            if (i % 41 === 0) nodes.push({ x, y, dist })
+          }
+        }
+      }
       if (x < -6 || x > w + 6 || y < -6 || y > h + 6) continue
       // 边缘渐隐：粒子融进背景，不在 Hero 边界硬切
       const edge =
@@ -138,7 +347,7 @@ onMounted(() => {
         Math.min(1, Math.min(y, h - y) / (h * 0.14))
       if (edge <= 0.01) continue
       const tw = reduced ? 1 : 0.78 + 0.34 * Math.sin(now * 0.0011 * drift[i] + phase[i])
-      const alpha = baseAlpha * (0.16 + d * 0.84) * tw * edge
+      const alpha = Math.min(1, baseAlpha * (0.16 + d * 0.84) * tw * edge * (1 + reveal * 2.4))
       // 稀疏亮星辉光：每 97 颗一颗同色柔晕
       if (i % 97 === 0) {
         ctx!.globalAlpha = alpha * 0.16
@@ -147,11 +356,109 @@ onMounted(() => {
         ctx!.fill()
       }
       ctx!.globalAlpha = alpha
-      const s = Math.max(0.6, size[i] * 2)
+      const s = Math.max(0.6, size[i] * 2) * (1 + reveal * 0.9)
       ctx!.fillRect(x - s / 2, y - s / 2, s, s)
+    }
+
+    /* ---------- 蜘蛛网交织：节点互连 + 星核牵丝 + 轨迹星尘 ---------- */
+    if (presence > 0.01 && nodes.length) {
+      nodes.sort((a, b) => a.dist - b.dist)
+      const web = nodes.slice(0, 34)
+      ctx!.strokeStyle = color
+      ctx!.lineWidth = 1
+      // 节点之间：近的才连，越近越实——交织感来自这层
+      for (let a = 0; a < web.length; a++) {
+        for (let b = a + 1; b < web.length; b++) {
+          const dx = web[a].x - web[b].x
+          const dy = web[a].y - web[b].y
+          const d2 = dx * dx + dy * dy
+          if (d2 > 125 * 125) continue
+          ctx!.globalAlpha = (1 - Math.sqrt(d2) / 125) * (dark ? 0.34 : 0.26) * presence
+          ctx!.beginPath()
+          ctx!.moveTo(web[a].x, web[a].y)
+          ctx!.lineTo(web[b].x, web[b].y)
+          ctx!.stroke()
+        }
+      }
+      // 星核牵丝：鼠标连向每个节点，节点点亮成星
+      for (const n of web) {
+        ctx!.globalAlpha = (1 - n.dist / REVEAL_R) * (dark ? 0.42 : 0.32) * presence
+        ctx!.beginPath()
+        ctx!.moveTo(mouse.sx, mouse.sy)
+        ctx!.lineTo(n.x, n.y)
+        ctx!.stroke()
+        ctx!.globalAlpha = Math.min(1, (1 - n.dist / REVEAL_R) * 0.95 * presence + 0.15 * presence)
+        ctx!.fillStyle = color
+        ctx!.beginPath()
+        ctx!.arc(n.x, n.y, 1.7, 0, Math.PI * 2)
+        ctx!.fill()
+      }
+    }
+    // 轨迹星尘：走过的地方留一串渐隐的星，彼此连成线
+    if (!reduced && trail.length > 1) {
+      const life = 950
+      while (trail.length && now - trail[0].t > life) trail.shift()
+      ctx!.strokeStyle = color
+      ctx!.fillStyle = color
+      ctx!.lineWidth = 1
+      for (let i = 1; i < trail.length; i++) {
+        const age = 1 - (now - trail[i].t) / life
+        if (age <= 0) continue
+        ctx!.globalAlpha = age * age * (dark ? 0.3 : 0.22)
+        ctx!.beginPath()
+        ctx!.moveTo(trail[i - 1].x, trail[i - 1].y)
+        ctx!.lineTo(trail[i].x, trail[i].y)
+        ctx!.stroke()
+        ctx!.globalAlpha = age * (dark ? 0.75 : 0.55)
+        const s = 0.8 + age * 1.6
+        ctx!.fillRect(trail[i].x - s / 2, trail[i].y - s / 2, s, s)
+      }
     }
     ctx!.globalAlpha = 1
     ctx!.globalCompositeOperation = 'source-over'
+    drawCursor(now, dark, color)
+  }
+
+  /* ---------- 自定义鼠标：星核光环 + 四颗绕转小星（顶层画布，盖在玻璃卡上） ---------- */
+  function drawCursor(now: number, dark: boolean, color: string) {
+    if (!cctx || !cursorEl) return
+    cctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
+    if (reduced || !finePointer || mouse.presence <= 0.01) return
+    const a = mouse.presence
+    const targetR = planet.dragging ? 26 : mouse.interactive ? 23 : 14 + mouse.speed * 5
+    const ringR = targetR * (0.7 + 0.3 * a)
+    cctx.globalCompositeOperation = dark ? 'lighter' : 'source-over'
+    // 光环（可点元素上变虚线大环，提示可点）
+    cctx.globalAlpha = 0.85 * a
+    cctx.strokeStyle = color
+    cctx.lineWidth = 1.2
+    cctx.setLineDash(mouse.interactive ? [4, 5] : [])
+    cctx.beginPath()
+    cctx.arc(mouse.cx, mouse.cy, ringR, 0, Math.PI * 2)
+    cctx.stroke()
+    cctx.setLineDash([])
+    // 星核
+    cctx.globalAlpha = a
+    cctx.fillStyle = color
+    cctx.beginPath()
+    cctx.arc(mouse.cx, mouse.cy, 2.4, 0, Math.PI * 2)
+    cctx.fill()
+    cctx.globalAlpha = 0.22 * a
+    cctx.beginPath()
+    cctx.arc(mouse.cx, mouse.cy, 8, 0, Math.PI * 2)
+    cctx.fill()
+    // 四颗绕转小星
+    const ang = now * 0.0016
+    for (let k = 0; k < 4; k++) {
+      const t = ang + (k * Math.PI) / 2
+      const ox = mouse.cx + Math.cos(t) * (ringR + 4)
+      const oy = mouse.cy + Math.sin(t) * (ringR + 4) * 0.72
+      cctx.globalAlpha = (0.35 + 0.45 * Math.abs(Math.sin(t))) * a
+      const s = 1.6
+      cctx.fillRect(ox - s / 2, oy - s / 2, s, s)
+    }
+    cctx.globalAlpha = 1
+    cctx.globalCompositeOperation = 'source-over'
   }
 
   layout()
@@ -206,6 +513,21 @@ onMounted(() => {
     // 视差平滑
     pointer.x += (pointer.tx - pointer.x) * 0.04 * f
     pointer.y += (pointer.ty - pointer.y) * 0.04 * f
+    // 星核平滑跟随 + 显现/消退；速度衰减让光环收回
+    mouse.sx += (mouse.mx - mouse.sx) * Math.min(1, 0.22 * f)
+    mouse.sy += (mouse.my - mouse.sy) * Math.min(1, 0.22 * f)
+    mouse.presence += ((mouse.inside ? 1 : 0) - mouse.presence) * Math.min(1, 0.12 * f)
+    if (mouse.presence < 0.005 && !mouse.inside) mouse.presence = 0
+    mouse.speed *= Math.pow(0.86, f)
+    // 星球自转 + 拖拽惯性衰减；鼠标位置轻微倾斜视角
+    if (!planet.dragging) {
+      planet.rotY += 0.0016 * f + planet.velY * f
+      planet.rotX = Math.max(-1.15, Math.min(1.15, planet.rotX + planet.velX * f))
+      planet.velY *= Math.pow(0.94, f)
+      planet.velX *= Math.pow(0.94, f)
+      const tiltTarget = 0.32 + pointer.y * 0.1
+      planet.rotX += (tiltTarget - planet.rotX) * 0.008 * f
+    }
 
     // 流场：极缓慢的旋涡式漂移，近景稍快；出界从对侧绕回
     const t = now * 0.00006
@@ -226,6 +548,11 @@ onMounted(() => {
   const io = new IntersectionObserver(([entry]) => (visible = entry.isIntersecting))
   io.observe(wrap)
   window.addEventListener('pointermove', onMove, { passive: true })
+  document.documentElement.addEventListener('mouseleave', onLeaveWindow)
+  window.addEventListener('scroll', onLeaveWindow, { passive: true })
+  window.addEventListener('pointerdown', onDown, { passive: true })
+  window.addEventListener('pointermove', onDrag, { passive: true })
+  window.addEventListener('pointerup', onUp, { passive: true })
   raf = requestAnimationFrame(frame)
 
   dispose = () => {
@@ -233,6 +560,11 @@ onMounted(() => {
     ro.disconnect()
     io.disconnect()
     window.removeEventListener('pointermove', onMove)
+    document.documentElement.removeEventListener('mouseleave', onLeaveWindow)
+    window.removeEventListener('scroll', onLeaveWindow)
+    window.removeEventListener('pointerdown', onDown)
+    window.removeEventListener('pointermove', onDrag)
+    window.removeEventListener('pointerup', onUp)
   }
 })
 
@@ -243,4 +575,24 @@ onBeforeUnmount(() => dispose?.())
   <div ref="root" class="particle-morph" aria-hidden="true">
     <canvas ref="canvas" class="particle-morph__canvas"></canvas>
   </div>
+  <canvas ref="cursorCanvas" class="particle-cursor" aria-hidden="true"></canvas>
 </template>
+
+<style scoped>
+.particle-cursor {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 70;
+}
+/* Hero 内原生指针换星核光环；触屏与减少动态时保留系统指针 */
+@media (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :global(.card-stage),
+  :global(.card-stage a),
+  :global(.card-stage button) {
+    cursor: none;
+  }
+}
+</style>
