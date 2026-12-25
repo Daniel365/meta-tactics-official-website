@@ -257,10 +257,12 @@ useHead({
 <template>
   <main id="top" class="card-page" :data-theme="theme">
     <section class="card-stage" aria-labelledby="brand-cjk">
-      <GalaxyField v-if="theme === 'dark'" class="card-stage__stars" :core="{ x: 0.68, y: 0.4 }" :intensity="1" />
+      <GalaxyField v-if="theme === 'dark'" class="card-stage__stars" :core="{ x: 0.68, y: 0.4 }" :intensity="0.82" :density="0.55" />
       <SunField v-else class="card-stage__stars" :core="{ x: 0.7, y: 0.36 }" />
       <span class="card-stage__glass-orb card-stage__glass-orb--a" aria-hidden="true" />
       <span class="card-stage__glass-orb card-stage__glass-orb--b" aria-hidden="true" />
+      <!-- 粒子千变万化：圣诞树/太极/元弈/星河/轨道轮换，压在玻璃卡后面 -->
+      <ParticleMorph :theme="theme" />
 
       <!-- 顶栏 -->
       <div class="card-top">
