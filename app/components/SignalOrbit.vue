@@ -6,7 +6,10 @@
  * - 星球大小 / 亮度按 signal_count（讨论量）加权，排名越靠前轨道越快
  * - 悬停左侧榜单 → 对应星球亮起 + 脉冲环；直接悬停星球 → 通知左侧榜单高亮
  * - 点击星球 = 点击榜单，打开同一个详情弹窗
- * - 主题色实时读 CSS 变量（--card-accent / --card-ink），墨黑 / 纸白两套都成立
+ * - 主题色实时读 CSS 变量（--card-accent / --card-ink），墨黑 / 纸白两套都成立，
+ *   颜色搭配与原来一致（accent 信号核 + 冷白星球），不另引入色系
+ * - 宇宙感：信号核外包一层 3D 点阵球壳 + 千余颗远景星尘；整组自动慢转，
+ *   按住拖拽可旋转星系（带惯性），拖拽不触发星球点击
  * - 性能：three.js 动态 import；只画一个 canvas；离开视口 / 标签页隐藏时暂停；
  *   prefers-reduced-motion 只渲染静态一帧；WebGL 不可用就退回 CSS 轨道
  */
@@ -162,6 +165,24 @@ onMounted(async () => {
   wire.renderOrder = 3
   core.add(wire)
 
+  // 点阵球壳：Fibonacci 球面点包住信号核，旋转时读得出 3D 球体
+  const SHELL_N = 850
+  const shellPos = new Float32Array(SHELL_N * 3)
+  for (let i = 0; i < SHELL_N; i++) {
+    const yy = 1 - (i / (SHELL_N - 1)) * 2
+    const rad = Math.sqrt(Math.max(0, 1 - yy * yy))
+    const theta = i * 2.399963
+    shellPos[i * 3] = Math.cos(theta) * rad * 0.82
+    shellPos[i * 3 + 1] = yy * 0.82
+    shellPos[i * 3 + 2] = Math.sin(theta) * rad * 0.82
+  }
+  const shellGeo = new THREE.BufferGeometry()
+  shellGeo.setAttribute('position', new THREE.BufferAttribute(shellPos, 3))
+  const shellMat = new THREE.PointsMaterial({ size: 0.035, transparent: true, opacity: 0.75, depthWrite: false, depthTest: false, sizeAttenuation: true })
+  const shell = new THREE.Points(shellGeo, shellMat)
+  shell.renderOrder = 3
+  core.add(shell)
+
   const nucleusMat = new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, depthTest: false })
   const nucleus = new THREE.Sprite(nucleusMat)
   nucleus.scale.setScalar(0.8)
@@ -277,19 +298,19 @@ onMounted(async () => {
   })
 
   // ---------- 微尘 ----------
-  const DUST = 230
+  const DUST = 1150
   const dustPos = new Float32Array(DUST * 3)
   for (let i = 0; i < DUST; i++) {
-    const r = 2.4 + Math.random() * 4.4
+    const r = 2.2 + Math.random() * 5.4
     const a = Math.random() * Math.PI * 2
-    const y = (Math.random() - 0.5) * 2.6
+    const y = (Math.random() - 0.5) * 4.4
     dustPos[i * 3] = Math.cos(a) * r
     dustPos[i * 3 + 1] = y
     dustPos[i * 3 + 2] = Math.sin(a) * r
   }
   const dustGeo = new THREE.BufferGeometry()
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3))
-  const dustMat = new THREE.PointsMaterial({ size: 0.05, transparent: true, opacity: 0.45, depthWrite: false, sizeAttenuation: true })
+  const dustMat = new THREE.PointsMaterial({ size: 0.038, transparent: true, opacity: 0.5, depthWrite: false, sizeAttenuation: true })
   const dust = new THREE.Points(dustGeo, dustMat)
   dust.renderOrder = 0
   root.add(dust)
@@ -309,6 +330,9 @@ onMounted(async () => {
     wireMat.color.copy(accent)
     wireMat.opacity = isLight ? 0.34 : 0.46
     touch(wireMat)
+    shellMat.color.copy(accent)
+    shellMat.opacity = isLight ? 0.55 : 0.8
+    touch(shellMat)
     nucleusMat.color.copy(isLight ? accent : white)
     nucleusMat.opacity = isLight ? 0.75 : 0.95
     touch(nucleusMat)
@@ -415,6 +439,9 @@ onMounted(async () => {
   }
 
   let lastPointerType = 'mouse'
+  // 拖拽旋转整组星系（带惯性）；拖过阈值后抑制 click，避免误开热点
+  const spin = { rotY: 0, rotX: 0.1, velY: 0, velX: 0, dragging: false, moved: false, lastX: 0, lastY: 0 }
+  root.rotation.x = spin.rotX
   function setPointer(e: { clientX: number; clientY: number }) {
     const r = el!.getBoundingClientRect()
     const x = e.clientX - r.left
@@ -426,10 +453,32 @@ onMounted(async () => {
   }
   function onPointerDown(e: PointerEvent) {
     lastPointerType = e.pointerType || 'mouse'
+    spin.dragging = true
+    spin.moved = false
+    spin.lastX = e.clientX
+    spin.lastY = e.clientY
+    spin.velY = 0
+    spin.velX = 0
+  }
+  function onPointerUp() {
+    spin.dragging = false
   }
   function onPointerMove(e: PointerEvent) {
     setPointer(e)
     pointer.in = true
+    if (spin.dragging) {
+      const dx = e.clientX - spin.lastX
+      const dy = e.clientY - spin.lastY
+      if (Math.abs(dx) + Math.abs(dy) > 2) spin.moved = true
+      spin.lastX = e.clientX
+      spin.lastY = e.clientY
+      spin.rotY += dx * 0.008
+      spin.rotX = Math.max(-0.85, Math.min(0.85, spin.rotX + dy * 0.006))
+      spin.velY = dx * 0.008
+      spin.velX = dy * 0.006
+      root.rotation.set(spin.rotX, spin.rotY, 0)
+      el!.style.cursor = 'grabbing'
+    }
     if (reduced) renderStill()
   }
   function onPointerLeave() {
@@ -440,6 +489,7 @@ onMounted(async () => {
     if (reduced) renderStill()
   }
   function onClick(e: MouseEvent) {
+    if (spin.moved) { spin.moved = false; return }
     setPointer(e)
     pointer.in = true
     if (reduced) renderStill()
@@ -458,6 +508,8 @@ onMounted(async () => {
   el.addEventListener('pointerdown', onPointerDown, { passive: true })
   el.addEventListener('pointermove', onPointerMove, { passive: true })
   el.addEventListener('pointerleave', onPointerLeave)
+  el.addEventListener('pointerup', onPointerUp, { passive: true })
+  el.addEventListener('pointercancel', onPointerUp, { passive: true })
   el.addEventListener('click', onClick)
 
   // ---------- 每帧：轨道 / 高亮 / 能量线 ----------
@@ -500,6 +552,7 @@ onMounted(async () => {
 
   function animateCore(tt: number) {
     wire.rotation.set(-0.35 + Math.sin(tt * 0.3) * 0.12, tt * 0.22, 0.2)
+    shell.rotation.set(tt * 0.07, tt * 0.16, 0)
     coreMesh.rotation.y = -tt * 0.12
     const breathe = 1 + Math.sin(tt * 1.1) * 0.045
     coreGlow.scale.setScalar(4.6 * breathe)
@@ -521,6 +574,13 @@ onMounted(async () => {
     if (!visible || document.hidden) return
     const dt = Math.min(0.05, clock.getDelta())
     t += dt
+    if (!spin.dragging) {
+      spin.rotY += dt * 0.055 + spin.velY
+      spin.rotX = Math.max(-0.85, Math.min(0.85, spin.rotX + spin.velX))
+      spin.velY *= Math.pow(0.94, dt * 60)
+      spin.velX *= Math.pow(0.94, dt * 60)
+      root.rotation.set(spin.rotX, spin.rotY, 0)
+    }
     applyCamera(dt)
     syncSats(dt, t)
     animateCore(t)
@@ -573,6 +633,8 @@ onMounted(async () => {
     el.removeEventListener('pointerdown', onPointerDown)
     el.removeEventListener('pointermove', onPointerMove)
     el.removeEventListener('pointerleave', onPointerLeave)
+    el.removeEventListener('pointerup', onPointerUp)
+    el.removeEventListener('pointercancel', onPointerUp)
     el.removeEventListener('click', onClick)
     scene.traverse((obj) => {
       const mesh = obj as Three.Mesh

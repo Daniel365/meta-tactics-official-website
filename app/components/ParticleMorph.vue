@@ -5,8 +5,7 @@
  * 不做形态轮换：粒子沿斜向焦散带分布，缓慢漂移 + 呼吸闪烁。
  * 鼠标是星核：所到之处粒子增亮聚拢、节点彼此连线交织成星空蜘蛛网，
  * 轨迹留一串渐隐星尘；原生指针在 Hero 内换成光环星核（链接/按钮上放大）。
- * 页面底部左下角一颗 3D 点阵星球 + 倾斜轨道环（颜色随原主题）：
- * 自动慢转，空白处拖拽可旋转（带惯性），不抢 Hero 中部文字与名片。
+ * 3D 星球不在 Hero：它在热点榜下方 SIGNAL ORBIT 卡片（SignalOrbit.vue）。
  * 粒子是散雪花：缓降飘摇、大小不一带柔晕；蜘蛛网满屏打底，鼠标处增亮。
  * 颜色单一随主题：暗色暖金 / 亮色焦橙，
  * 与底层同色系，层次只靠透明度与粒径区分。
@@ -88,28 +87,6 @@ onMounted(() => {
     drift[i] = 0.5 + Math.random()
   }
 
-  /* ---------- 3D 星球：球面点阵 + 三条轨道环 ---------- */
-  const SPHERE_N = coarse ? 520 : 950
-  const sx3 = new Float32Array(SPHERE_N)
-  const sy3 = new Float32Array(SPHERE_N)
-  const sz3 = new Float32Array(SPHERE_N)
-  for (let i = 0; i < SPHERE_N; i++) {
-    // Fibonacci 球面均匀分布
-    const yy = 1 - (i / (SPHERE_N - 1)) * 2
-    const rad = Math.sqrt(Math.max(0, 1 - yy * yy))
-    const theta = i * 2.399963
-    sx3[i] = Math.cos(theta) * rad
-    sy3[i] = yy
-    sz3[i] = Math.sin(theta) * rad
-  }
-  // 轨道环：半径倍率 / 倾角 / 相位速度 / 卫星位置
-  const orbits = [
-    { r: 1.55, tilt: 0.42, speed: 0.00016, sat: 0.7 },
-    { r: 1.95, tilt: -0.28, speed: -0.00011, sat: 2.6 },
-    { r: 2.35, tilt: 0.62, speed: 0.00007, sat: 4.4 },
-  ]
-  const planet = { rotY: 0.6, rotX: 0.32, velY: 0, velX: 0, dragging: false, lastX: 0, lastY: 0 }
-
   /* ---------- 布局 ---------- */
   let w = 1
   let h = 1
@@ -162,29 +139,6 @@ onMounted(() => {
     }
   }
   function onLeaveWindow() { mouse.inside = false }
-  function onDown(e: PointerEvent) {
-    if (e.pointerType === 'touch' || reduced) return
-    const r = wrap!.getBoundingClientRect()
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return
-    if ((e.target as HTMLElement | null)?.closest?.('a, button, [role="button"], input, textarea, select, .dlg, .qr-modal')) return
-    planet.dragging = true
-    planet.lastX = e.clientX
-    planet.lastY = e.clientY
-    planet.velY = 0
-    planet.velX = 0
-  }
-  function onDrag(e: PointerEvent) {
-    if (!planet.dragging) return
-    const dx = e.clientX - planet.lastX
-    const dy = e.clientY - planet.lastY
-    planet.lastX = e.clientX
-    planet.lastY = e.clientY
-    planet.rotY += dx * 0.008
-    planet.rotX = Math.max(-1.15, Math.min(1.15, planet.rotX + dy * 0.006))
-    planet.velY = dx * 0.008
-    planet.velX = dy * 0.006
-  }
-  function onUp() { planet.dragging = false }
 
   function draw(now: number) {
     const dark = props.theme === 'dark'
@@ -207,117 +161,6 @@ onMounted(() => {
       ctx!.globalAlpha = na
       ctx!.fillStyle = g
       ctx!.fillRect(nx * w - R, ny * h - R, R * 2, R * 2)
-    }
-
-    /* ---------- 3D 星球轨道（页面底部左下角，压在星尘与星网之下） ---------- */
-    {
-      const R = Math.min(w, h) * 0.145
-      // 锚在左下角：球心靠左靠下，轨道环向右上展开、左下边缘自然裁切，
-      // 颜色沿用原主题单色（暗暖金 / 亮焦橙），与底层氛围同色系
-      const cxp = Math.max(R * 2.05, w * 0.155)
-      const cyp = h - Math.max(R * 1.5, h * 0.17)
-      const cosY = Math.cos(planet.rotY)
-      const sinY = Math.sin(planet.rotY)
-      const cosX = Math.cos(planet.rotX)
-      const sinX = Math.sin(planet.rotX)
-      const project = (x: number, y: number, z: number) => {
-        const x1 = x * cosY + z * sinY
-        const z1 = -x * sinY + z * cosY
-        const y2 = y * cosX - z1 * sinX
-        const z2 = y * sinX + z1 * cosX
-        const persp = 3.2 / (3.2 - z2)
-        return { x: cxp + x1 * R * persp, y: cyp + y2 * R * persp, z: z2, persp }
-      }
-      // 星球辉光核
-      const core = ctx!.createRadialGradient(cxp, cyp, 0, cxp, cyp, R * 2.1)
-      core.addColorStop(0, color)
-      core.addColorStop(1, 'transparent')
-      ctx!.globalAlpha = dark ? 0.1 : 0.06
-      ctx!.fillStyle = core
-      ctx!.fillRect(cxp - R * 2.1, cyp - R * 2.1, R * 4.2, R * 4.2)
-      // 轨道环（后半先画、球体、再前半，营造穿插的宇宙感）
-      const ringPts = orbits.map((o) => {
-        const pts: { x: number; y: number; z: number }[] = []
-        for (let i = 0; i <= 140; i++) {
-          const t = (i / 140) * Math.PI * 2
-          const lx = Math.cos(t) * o.r
-          const lz = Math.sin(t) * o.r
-          const ly = Math.sin(t) * Math.sin(o.tilt) * o.r * 0.55
-          pts.push(project(lx, ly, lz * Math.cos(o.tilt)))
-        }
-        return pts
-      })
-      const drawRingHalf = (front: boolean) => {
-        ctx!.strokeStyle = color
-        ctx!.lineWidth = 1
-        for (const pts of ringPts) {
-          for (let i = 1; i < pts.length; i++) {
-            const z = (pts[i].z + pts[i - 1].z) / 2
-            if ((z > 0) !== front) continue
-            ctx!.globalAlpha = (dark ? 0.3 : 0.22) * (0.45 + 0.55 * Math.min(1, Math.abs(z) / 2))
-            ctx!.beginPath()
-            ctx!.moveTo(pts[i - 1].x, pts[i - 1].y)
-            ctx!.lineTo(pts[i].x, pts[i].y)
-            ctx!.stroke()
-          }
-        }
-      }
-      drawRingHalf(false)
-      // 球体暗盘：压住身后雪花与网，球形才读得出来
-      ctx!.globalAlpha = dark ? 0.62 : 0.5
-      ctx!.fillStyle = dark ? '#0b0906' : '#fff8ec'
-      ctx!.beginPath()
-      ctx!.arc(cxp, cyp, R * 1.02, 0, Math.PI * 2)
-      ctx!.fill()
-      ctx!.globalAlpha = dark ? 0.35 : 0.28
-      ctx!.strokeStyle = color
-      ctx!.lineWidth = 1
-      ctx!.beginPath()
-      ctx!.arc(cxp, cyp, R * 1.02, 0, Math.PI * 2)
-      ctx!.stroke()
-      // 球面点阵：正面亮、背面隐
-      ctx!.fillStyle = color
-      for (let i = 0; i < SPHERE_N; i++) {
-        const q = project(sx3[i], sy3[i], sz3[i])
-        const front = (q.z + 1) / 2
-        ctx!.globalAlpha = Math.min(1, (dark ? 0.95 : 0.8) * (0.08 + front * front * 0.92))
-        const s = (0.85 + front * 1.7) * q.persp
-        ctx!.fillRect(q.x - s / 2, q.y - s / 2, s, s)
-      }
-      // 经纬亮线：赤道与一条经线随球转，读得出旋转
-      ctx!.strokeStyle = color
-      ctx!.lineWidth = 1
-      for (const [kind, off] of [['lat', 0], ['lon', 0]] as const) {
-        ctx!.globalAlpha = dark ? 0.28 : 0.2
-        ctx!.beginPath()
-        for (let i = 0; i <= 90; i++) {
-          const t = (i / 90) * Math.PI * 2
-          const q = kind === 'lat' ? project(Math.cos(t), off, Math.sin(t)) : project(Math.cos(t), Math.sin(t), off)
-          if (i === 0) ctx!.moveTo(q.x, q.y)
-          else ctx!.lineTo(q.x, q.y)
-        }
-        ctx!.stroke()
-      }
-      drawRingHalf(true)
-      // 轨道卫星：沿环运行的亮星 + 柔晕
-      orbits.forEach((o, oi) => {
-        const t = o.sat + (reduced ? 0 : now * o.speed) + planet.rotY * 0.35
-        const lx = Math.cos(t) * o.r
-        const lz = Math.sin(t) * o.r
-        const ly = Math.sin(t) * Math.sin(o.tilt) * o.r * 0.55
-        const q = project(lx, ly, lz * Math.cos(o.tilt))
-        const front = Math.min(1, Math.max(0.25, (q.z + 2) / 3))
-        ctx!.globalAlpha = 0.18 * front
-        ctx!.fillStyle = color
-        ctx!.beginPath()
-        ctx!.arc(q.x, q.y, 9 - oi * 1.5, 0, Math.PI * 2)
-        ctx!.fill()
-        ctx!.globalAlpha = Math.min(1, front + 0.25)
-        ctx!.beginPath()
-        ctx!.arc(q.x, q.y, 2.6 - oi * 0.4, 0, Math.PI * 2)
-        ctx!.fill()
-      })
-      ctx!.globalAlpha = 1
     }
 
     // 鼠标星核辉光：所到之处先亮起一团星空
@@ -469,7 +312,7 @@ onMounted(() => {
     cctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
     if (reduced || !finePointer || mouse.presence <= 0.01) return
     const a = mouse.presence
-    const targetR = planet.dragging ? 26 : mouse.interactive ? 23 : 14 + mouse.speed * 5
+    const targetR = mouse.interactive ? 23 : 14 + mouse.speed * 5
     const ringR = targetR * (0.7 + 0.3 * a)
     cctx.globalCompositeOperation = dark ? 'lighter' : 'source-over'
     // 光环（可点元素上变虚线大环，提示可点）
@@ -563,16 +406,6 @@ onMounted(() => {
     mouse.presence += ((mouse.inside ? 1 : 0) - mouse.presence) * Math.min(1, 0.12 * f)
     if (mouse.presence < 0.005 && !mouse.inside) mouse.presence = 0
     mouse.speed *= Math.pow(0.86, f)
-    // 星球自转 + 拖拽惯性衰减；鼠标位置轻微倾斜视角
-    if (!planet.dragging) {
-      planet.rotY += 0.0016 * f + planet.velY * f
-      planet.rotX = Math.max(-1.15, Math.min(1.15, planet.rotX + planet.velX * f))
-      planet.velY *= Math.pow(0.94, f)
-      planet.velX *= Math.pow(0.94, f)
-      const tiltTarget = 0.32 + pointer.y * 0.1
-      planet.rotX += (tiltTarget - planet.rotX) * 0.008 * f
-    }
-
     // 散雪花：缓降 + 左右飘摇，近景落得快些；落到底从顶部重新飘入
     for (let i = 0; i < active; i++) {
       const fall = (0.000022 + depth[i] * 0.000055) * drift[i] * f
@@ -593,9 +426,6 @@ onMounted(() => {
   window.addEventListener('pointermove', onMove, { passive: true })
   document.documentElement.addEventListener('mouseleave', onLeaveWindow)
   window.addEventListener('scroll', onLeaveWindow, { passive: true })
-  window.addEventListener('pointerdown', onDown, { passive: true })
-  window.addEventListener('pointermove', onDrag, { passive: true })
-  window.addEventListener('pointerup', onUp, { passive: true })
   raf = requestAnimationFrame(frame)
 
   dispose = () => {
@@ -605,9 +435,6 @@ onMounted(() => {
     window.removeEventListener('pointermove', onMove)
     document.documentElement.removeEventListener('mouseleave', onLeaveWindow)
     window.removeEventListener('scroll', onLeaveWindow)
-    window.removeEventListener('pointerdown', onDown)
-    window.removeEventListener('pointermove', onDrag)
-    window.removeEventListener('pointerup', onUp)
   }
 })
 
