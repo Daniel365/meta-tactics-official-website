@@ -451,7 +451,7 @@ export function listPosts(
   const sql = `SELECT ${POST_COLS},
       CASE WHEN p.type = 'article' THEN length(p.body) ELSE 0 END AS chars,
       (SELECT title FROM collections c WHERE c.id = p.collection_id) AS collectionTitle,
-      (SELECT title FROM collections c WHERE c.id = p.collection_id) AS collectionSlug,
+      (SELECT slug FROM collections c WHERE c.id = p.collection_id) AS collectionSlug,
       (SELECT title FROM series s WHERE s.id = p.series_id) AS seriesTitle,
       (SELECT slug FROM series s WHERE s.id = p.series_id) AS seriesSlug,
       (SELECT name FROM categories ct WHERE ct.id = p.category_id) AS categoryName

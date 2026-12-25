@@ -45,6 +45,7 @@ export const CONFIG_GROUPS: { id: string; label: string; description: string }[]
   { id: 'scheduler', label: '定时调度', description: '调度器开关与心跳间隔（各任务自己的 cron 在定时任务页维护）' },
   { id: 'auth', label: '登录与会话', description: '管理员会话有效期、Cookie 安全策略与应急口令通道开关' },
   { id: 'mail', label: '邮件（密码找回）', description: 'SMTP 发信配置。管理员忘记密码时，用这里把一次性重置链接发到管理员邮箱' },
+  { id: 'payment', label: '支付（统一契约）', description: '官网独立商户主体：渠道开关默认关，未配置不假下单；个人收款码 + 手工开通保留。商户参数加密落库、脱敏回显' },
 ]
 
 export const CONFIG_DEFS: ConfigDef[] = [
@@ -216,6 +217,40 @@ export const CONFIG_DEFS: ConfigDef[] = [
     description: '重置链接的前缀，例如 https://your-domain.com。留空则用请求本身的来源，本机调试可用。',
     defaultValue: '', env: 'SITE_ORIGIN', allowEmpty: true, maxLength: 300,
   },
+  // ---- 支付（PAY2 统一契约，app_code=official，独立商户主体）----
+  {
+    key: 'payment.manual_enabled', group: 'payment', label: '个人收款码 + 手工开通', type: 'boolean',
+    description: '真实渠道开通前的主通道：买家扫个人收款码付款，管理员在「权益与支付」页手工开通。关掉后手工单也不能建。',
+    defaultValue: true,
+  },
+  {
+    key: 'payment.manual_hint', group: 'payment', label: '手工付款提示文案', type: 'string',
+    description: '收银提示里给买家看的一句话（如收款码位置、付款后联系方式）。',
+    defaultValue: '扫个人收款码付款后联系站长，凭购买凭证开通；已有凭证可直接进入。', maxLength: 300,
+  },
+  {
+    key: 'payment.event_secret', group: 'payment', label: '支付事件签名密钥', type: 'secret',
+    description: '校验 payment.paid/refunded/closed 事件的 HMAC 密钥，与支付内核/中心投递端一致。未配置时事件入口拒绝履约。加密落库、脱敏回显。',
+    defaultValue: '', env: 'PAYMENT_EVENT_SECRET', allowEmpty: true, maxLength: 500,
+  },
+  {
+    key: 'payment.wechat.enabled', group: 'payment', label: '微信支付开关', type: 'boolean',
+    description: '默认关。官网独立商户号/AppID 与回调域名齐备、且 PAY4 适配器接入后再开；未开时收银台不展示、不假下单。',
+    defaultValue: false,
+  },
+  { key: 'payment.wechat.app_id', group: 'payment', label: '微信 AppID', type: 'string', description: '官网商户绑定的 AppID。', defaultValue: '', allowEmpty: true, maxLength: 100 },
+  { key: 'payment.wechat.mch_id', group: 'payment', label: '微信商户号', type: 'string', description: '官网独立商户号。', defaultValue: '', allowEmpty: true, maxLength: 100 },
+  { key: 'payment.wechat.api_v3_key', group: 'payment', label: '微信 APIv3 密钥', type: 'secret', description: '回调解密密钥，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 500 },
+  { key: 'payment.wechat.private_key', group: 'payment', label: '微信商户私钥', type: 'secret', description: '商户 API 私钥 PEM，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
+  { key: 'payment.wechat.cert_serial', group: 'payment', label: '微信证书序列号', type: 'string', description: '商户 API 证书序列号。', defaultValue: '', allowEmpty: true, maxLength: 200 },
+  {
+    key: 'payment.alipay.enabled', group: 'payment', label: '支付宝开关', type: 'boolean',
+    description: '默认关。官网独立支付宝应用与回调域名齐备、且 PAY4 适配器接入后再开；未开时收银台不展示、不假下单。',
+    defaultValue: false,
+  },
+  { key: 'payment.alipay.app_id', group: 'payment', label: '支付宝 AppID', type: 'string', description: '官网独立支付宝应用 AppID。', defaultValue: '', allowEmpty: true, maxLength: 100 },
+  { key: 'payment.alipay.private_key', group: 'payment', label: '支付宝应用私钥', type: 'secret', description: '应用私钥，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
+  { key: 'payment.alipay.public_key', group: 'payment', label: '支付宝公钥', type: 'secret', description: '支付宝公钥（验签用），加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
 ]
 
 const DEF_BY_KEY = new Map(CONFIG_DEFS.map((d) => [d.key, d]))
