@@ -6,6 +6,7 @@
  * 鼠标是星核：所到之处粒子增亮聚拢、节点彼此连线交织成星空蜘蛛网，
  * 轨迹留一串渐隐星尘；原生指针在 Hero 内换成光环星核（链接/按钮上放大）。
  * 中景一颗 3D 点阵星球 + 倾斜轨道环：自动慢转，空白处拖拽可旋转（带惯性）。
+ * 粒子是散雪花：缓降飘摇、大小不一带柔晕；蜘蛛网满屏打底，鼠标处增亮。
  * 颜色单一随主题：暗色暖金 / 亮色焦橙，
  * 与底层同色系，层次只靠透明度与粒径区分。
  *
@@ -336,9 +337,13 @@ onMounted(() => {
             reveal = (1 - dist / REVEAL_R) * presence
             const pull = reveal * reveal * 9
             if (dist > 1) { x += (dx / dist) * pull; y += (dy / dist) * pull }
-            if (i % 41 === 0) nodes.push({ x, y, dist })
           }
         }
+      }
+      // 满屏蜘蛛网节点：全域收集，不只鼠标附近
+      if (i % 37 === 0) {
+        const nd = presence > 0.01 ? Math.hypot(mouse.sx - x, mouse.sy - y) : 9999
+        nodes.push({ x, y, dist: nd })
       }
       if (x < -6 || x > w + 6 || y < -6 || y > h + 6) continue
       // 边缘渐隐：粒子融进背景，不在 Hero 边界硬切
@@ -355,32 +360,56 @@ onMounted(() => {
         ctx!.arc(x, y, size[i] * 5, 0, Math.PI * 2)
         ctx!.fill()
       }
-      ctx!.globalAlpha = alpha
-      const s = Math.max(0.6, size[i] * 2) * (1 + reveal * 0.9)
-      ctx!.fillRect(x - s / 2, y - s / 2, s, s)
+      // 散雪花：大片柔晕圆 + 小片方点，大小不一
+      if (i % 19 === 0) {
+        ctx!.globalAlpha = alpha * 0.5
+        ctx!.beginPath()
+        ctx!.arc(x, y, size[i] * 2.6 * (1 + reveal * 0.6), 0, Math.PI * 2)
+        ctx!.fill()
+        ctx!.globalAlpha = Math.min(1, alpha * 1.15)
+        ctx!.beginPath()
+        ctx!.arc(x, y, Math.max(0.8, size[i] * 1.15) * (1 + reveal * 0.7), 0, Math.PI * 2)
+        ctx!.fill()
+      } else {
+        ctx!.globalAlpha = alpha
+        const s = Math.max(0.6, size[i] * 2) * (1 + reveal * 0.9)
+        ctx!.fillRect(x - s / 2, y - s / 2, s, s)
+      }
     }
 
-    /* ---------- 蜘蛛网交织：节点互连 + 星核牵丝 + 轨迹星尘 ---------- */
-    if (presence > 0.01 && nodes.length) {
-      nodes.sort((a, b) => a.dist - b.dist)
-      const web = nodes.slice(0, 34)
+    /* ---------- 蜘蛛网满屏：全域连网打底 + 鼠标处增亮交织 + 星核牵丝 ---------- */
+    if (!reduced && nodes.length) {
       ctx!.strokeStyle = color
       ctx!.lineWidth = 1
-      // 节点之间：近的才连，越近越实——交织感来自这层
-      for (let a = 0; a < web.length; a++) {
-        for (let b = a + 1; b < web.length; b++) {
-          const dx = web[a].x - web[b].x
-          const dy = web[a].y - web[b].y
+      const LINK_R = 158
+      for (let a = 0; a < nodes.length; a++) {
+        for (let b = a + 1; b < nodes.length; b++) {
+          const dx = nodes[a].x - nodes[b].x
+          const dy = nodes[a].y - nodes[b].y
+          if (Math.abs(dx) > LINK_R || Math.abs(dy) > LINK_R) continue
           const d2 = dx * dx + dy * dy
-          if (d2 > 125 * 125) continue
-          ctx!.globalAlpha = (1 - Math.sqrt(d2) / 125) * (dark ? 0.34 : 0.26) * presence
+          if (d2 > LINK_R * LINK_R) continue
+          const link = 1 - Math.sqrt(d2) / LINK_R
+          // 离鼠标越近网越亮；远处只留淡淡一层满屏网
+          const near = presence > 0.01 ? Math.max(0, 1 - Math.min(nodes[a].dist, nodes[b].dist) / 300) * presence : 0
+          ctx!.globalAlpha = link * ((dark ? 0.07 : 0.055) + near * (dark ? 0.38 : 0.3))
           ctx!.beginPath()
-          ctx!.moveTo(web[a].x, web[a].y)
-          ctx!.lineTo(web[b].x, web[b].y)
+          ctx!.moveTo(nodes[a].x, nodes[a].y)
+          ctx!.lineTo(nodes[b].x, nodes[b].y)
           ctx!.stroke()
         }
       }
-      // 星核牵丝：鼠标连向每个节点，节点点亮成星
+      // 节点星点：满屏淡淡的，鼠标附近点亮
+      ctx!.fillStyle = color
+      for (const n of nodes) {
+        const near = presence > 0.01 ? Math.max(0, 1 - n.dist / REVEAL_R) * presence : 0
+        ctx!.globalAlpha = (dark ? 0.28 : 0.22) + near * 0.65
+        ctx!.beginPath()
+        ctx!.arc(n.x, n.y, 1.1 + near * 0.9, 0, Math.PI * 2)
+        ctx!.fill()
+      }
+      // 星核牵丝：鼠标连向近处节点
+      const web = nodes.filter((n) => n.dist < REVEAL_R).sort((a, b) => a.dist - b.dist).slice(0, 34)
       for (const n of web) {
         ctx!.globalAlpha = (1 - n.dist / REVEAL_R) * (dark ? 0.42 : 0.32) * presence
         ctx!.beginPath()
@@ -529,15 +558,14 @@ onMounted(() => {
       planet.rotX += (tiltTarget - planet.rotX) * 0.008 * f
     }
 
-    // 流场：极缓慢的旋涡式漂移，近景稍快；出界从对侧绕回
-    const t = now * 0.00006
+    // 散雪花：缓降 + 左右飘摇，近景落得快些；落到底从顶部重新飘入
     for (let i = 0; i < active; i++) {
-      const sp = (0.000012 + depth[i] * 0.00003) * drift[i] * f
-      px[i] += Math.sin(py[i] * 5.2 + t * 9 + phase[i] * 0.3) * sp + sp * 0.55
-      py[i] += Math.cos(px[i] * 4.6 - t * 7 + phase[i] * 0.3) * sp * 0.7 - sp * 0.18
+      const fall = (0.000022 + depth[i] * 0.000055) * drift[i] * f
+      py[i] += fall
+      px[i] += Math.sin(now * 0.00045 * drift[i] + phase[i]) * 0.000035 * f + fall * 0.22
       if (px[i] > 1.02) px[i] = -0.02
       else if (px[i] < -0.02) px[i] = 1.02
-      if (py[i] > 1.02) py[i] = -0.02
+      if (py[i] > 1.02) { py[i] = -0.02; px[i] = Math.random() }
       else if (py[i] < -0.02) py[i] = 1.02
     }
     draw(now)
