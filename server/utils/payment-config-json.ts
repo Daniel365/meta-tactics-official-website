@@ -14,6 +14,8 @@ import {
   isSecretConfigField,
   listPaymentChannelConfigs,
   normalizeChannelType,
+  paymentCheckoutLabel,
+  paymentConfigFieldLabel,
   savePaymentChannelConfig,
 } from './payment-channel-config'
 
@@ -112,7 +114,7 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
   // ---- channels 通用 map ----
   if (root.channels !== undefined) {
     if (!root.channels || typeof root.channels !== 'object' || Array.isArray(root.channels))
-      throw createError({ statusCode: 400, message: 'channels 必须是对象（channel_type 为键）' })
+      throw createError({ statusCode: 400, message: '渠道配置必须是对象' })
     for (const [channelRaw, channelObj] of Object.entries(root.channels as Record<string, unknown>)) {
       const channel = normalizeChannelType(channelRaw)
       if (!channelObj || typeof channelObj !== 'object' || Array.isArray(channelObj))
@@ -152,7 +154,7 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
             throw createError({ statusCode: 400, message: `channels.${channel}.${field} 必须是字符串` })
           pushEntry({
             key: `payment.${channel}.${field}`,
-            label: def?.label ?? `${channelLabel} ${field}`,
+            label: paymentConfigFieldLabel(channel, field),
             secret,
             action: keep ? 'keep' : 'update',
             current: current ? '已配置（掩码）' : '未配置',
@@ -171,7 +173,7 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
         const unchanged = value === current
         pushEntry({
           key: `payment.${channel}.${field}`,
-          label: def?.label ?? `${channelLabel} ${field}`,
+          label: paymentConfigFieldLabel(channel, field),
           secret,
           action: unchanged ? 'unchanged' : 'update',
           current: current === undefined || current === '' ? '（空）' : String(current),
@@ -193,16 +195,27 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
           if (typeof v !== 'string')
             throw createError({ statusCode: 400, message: `channels.${channel}.${k} 必须是字符串` })
           const current = k === 'name' ? view?.name : k === 'description' ? view?.description : view?.checkoutKind
-          metaEntry(k, k, current ?? '', v.trim())
+          const metaLabel = k === 'name' ? '渠道名称' : k === 'description' ? '渠道说明' : '结算方式'
+          // 结算方式预览显示人话名，落库仍是原值
+          if (k === 'checkout_kind') {
+            const unchanged = (current ?? '') === v.trim()
+            pushEntry({
+              key: `payment.${channel}.checkout_kind`, label: `${channelLabel} ${metaLabel}`,
+              secret: false, action: unchanged ? 'unchanged' : 'update',
+              current: paymentCheckoutLabel(channel, current ?? ''),
+              next: paymentCheckoutLabel(channel, v.trim()),
+              value: v.trim(), channel, kind: 'meta', field: k,
+            })
+          } else metaEntry(k, metaLabel, current ?? '', v.trim())
         } else if (k === 'sort_order') {
           const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN
           if (!Number.isInteger(n))
             throw createError({ statusCode: 400, message: `channels.${channel}.sort_order 必须是整数` })
-          metaEntry('sort_order', '排序', view?.sortOrder ?? 0, n)
+          metaEntry('sort_order', '排序权重', view?.sortOrder ?? 0, n)
         } else if (k === 'extra') {
           if (!v || typeof v !== 'object' || Array.isArray(v))
             throw createError({ statusCode: 400, message: `channels.${channel}.extra 必须是 JSON 对象` })
-          metaEntry('extra', 'extra', view?.extra ?? {}, v)
+          metaEntry('extra', '扩展数据', view?.extra ?? {}, v)
         } else if (k === 'config') {
           if (!v || typeof v !== 'object' || Array.isArray(v))
             throw createError({ statusCode: 400, message: `channels.${channel}.config 必须是对象` })

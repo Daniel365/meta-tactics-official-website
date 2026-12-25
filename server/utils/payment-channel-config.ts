@@ -53,8 +53,9 @@ const LEGACY_CHANNEL_META: Record<string, {
     checkoutKind: 'native_qr',
     sortOrder: 20,
     fields: [
-      'app_id', 'mch_id', 'api_v3_key', 'private_key',
-      'cert_serial', 'platform_public_key', 'platform_serial', 'notify_url',
+      'api_base', 'api_v3_key', 'app_id', 'cert_serial', 'mch_id', 'notify_url',
+      'platform_public_key', 'platform_serial', 'private_key',
+      'refund_notify_url', 'webhook_tolerance_seconds',
     ],
   },
   alipay: {
@@ -63,10 +64,199 @@ const LEGACY_CHANNEL_META: Record<string, {
     checkoutKind: 'official_payment',
     sortOrder: 10,
     fields: [
-      'app_id', 'private_key', 'public_key',
-      'notify_url', 'return_url', 'seller_id', 'sandbox',
+      'app_id', 'gateway_url', 'mode', 'notify_url', 'private_key', 'public_key',
+      'return_url', 'sandbox', 'seller_id',
     ],
   },
+}
+
+
+/** 商户参数人话标签：后台只展示中文名，不展示英文键名（键名只留在 JSON 里） */
+const CONFIG_FIELD_LABELS: Record<string, string> = {
+  app_id: 'App ID', mch_id: '商户号', merchant_id: '商户号',
+  api_v3_key: 'API v3 Key', api_key: '接口密钥', access_key: '访问密钥',
+  private_key: '商户私钥', public_key: '平台公钥',
+  platform_public_key: '平台公钥证书', platform_serial: '平台证书序列号',
+  cert_serial: '商户证书序列号', notify_url: '支付回调',
+  return_url: '同步返回', seller_id: '卖家编号',
+  sandbox: '沙箱模式', secret: '密钥', client_id: '客户端编号',
+  client_secret: '客户端密钥', token: '访问令牌', webhook_url: '回调地址',
+  gateway_url: '网关地址', api_base: 'API Base地址',
+  refund_notify_url: '退款回调', webhook_tolerance_seconds: '回调容差',
+  mode: '接入方式', sign_type: '签名方式',
+}
+/** 神泉 console 的 camelCase 键 → 本端适配器读的 snake_case 键（映射兼容，不改运行时读键） */
+const CONFIG_KEY_ALIASES: Record<string, string> = {
+  apiBase: 'api_base', apiV3Key: 'api_v3_key', appId: 'app_id',
+  certSerialNo: 'cert_serial', mchId: 'mch_id', notifyUrl: 'notify_url',
+  platformCertSerialNo: 'platform_serial', platformPublicKey: 'platform_public_key',
+  privateKey: 'private_key', refundNotifyUrl: 'refund_notify_url',
+  webhookToleranceSeconds: 'webhook_tolerance_seconds',
+  gatewayUrl: 'gateway_url', publicKey: 'public_key', returnUrl: 'return_url',
+}
+export const normalizeConfigFieldKey = (field: string) => CONFIG_KEY_ALIASES[field] ?? field
+const CHANNEL_LABELS: Record<string, string> = { wechat: '微信支付', alipay: '支付宝' }
+export const paymentChannelLabel = (channel: string) => CHANNEL_LABELS[channel] ?? '自定义渠道'
+
+/** 参数人话名：历史渠道优先用配置中心中文标签并去掉英文尾巴，通用键查映射表 */
+export function paymentConfigFieldLabel(channel: string, fieldRaw: string): string {
+  const field = normalizeConfigFieldKey(fieldRaw)
+  if (channel === 'wechat') {
+    const labels: Record<string, string> = {
+      app_id: 'App ID', mch_id: '商户号', cert_serial: '商户证书序列号',
+      api_v3_key: 'API v3 Key', private_key: '商户私钥',
+      platform_public_key: '平台公钥证书', platform_serial: '平台证书序列号',
+      api_base: 'API Base地址', notify_url: '支付回调',
+      refund_notify_url: '退款回调', webhook_tolerance_seconds: '回调容差',
+    }
+    if (labels[field]) return labels[field]
+  }
+  if (channel === 'alipay') {
+    const labels: Record<string, string> = {
+      mode: '接入方式', app_id: '应用 App ID', private_key: '应用私钥',
+      public_key: '支付宝公钥', gateway_url: '网关地址',
+      notify_url: '异步回调', return_url: '同步返回',
+      sandbox: '沙箱模式', seller_id: '卖家编号',
+    }
+    if (labels[field]) return labels[field]
+  }
+  return CONFIG_FIELD_LABELS[field] ?? '自定义参数'
+}
+export const paymentConfigFieldLabels = () => ({ ...CONFIG_FIELD_LABELS })
+
+export type PaymentCheckoutPresentation = 'qr' | 'redirect'
+export type PaymentCheckoutOption = {
+  channel: string
+  channelLabel: string
+  value: string
+  label: string
+  description: string
+  presentation: PaymentCheckoutPresentation
+  presentationLabel: string
+  requiredFields: string[]
+  optionalFields: string[]
+}
+/**
+ * 结算方式注册表：只有真接通的组合才在这里。
+ * 微信 Native 扫码 / 支付宝电脑网站支付跳转；其余组合保存与下单都明示不支持，不假下单。
+ * 必填项随结算方式走，收银台呈现（扫码/跳转）也由这里分发。
+ */
+export const PAYMENT_CHECKOUT_OPTIONS: PaymentCheckoutOption[] = [
+  {
+    channel: 'wechat', channelLabel: '微信支付', value: 'native_qr',
+    label: 'Native二维码', description: '收银台展示二维码，买家用微信扫一扫付款',
+    presentation: 'qr', presentationLabel: '扫码付款',
+    requiredFields: ['app_id', 'mch_id', 'api_v3_key', 'private_key', 'cert_serial', 'platform_public_key', 'notify_url'],
+    optionalFields: ['api_base', 'platform_serial', 'refund_notify_url', 'webhook_tolerance_seconds'],
+  },
+  {
+    channel: 'alipay', channelLabel: '支付宝', value: 'official_payment',
+    label: '官方支付', description: '收银台跳转到支付宝页面付款，付完跳回本站',
+    presentation: 'redirect', presentationLabel: '跳转付款',
+    requiredFields: ['app_id', 'private_key', 'public_key', 'notify_url'],
+    optionalFields: ['gateway_url', 'mode', 'return_url', 'sandbox', 'seller_id'],
+  },
+  {
+    channel: 'alipay', channelLabel: '支付宝', value: 'face_to_face',
+    label: '当面付', description: '收银台展示支付宝二维码，买家扫一扫付款',
+    presentation: 'qr', presentationLabel: '扫码付款',
+    requiredFields: ['app_id', 'private_key', 'public_key', 'notify_url'],
+    optionalFields: ['gateway_url', 'mode', 'sandbox', 'seller_id'],
+  },
+]
+/**
+ * 结算方式全集（对齐神泉 console）：微信官方支付/当面付/Native二维码，
+ * 支付宝官方支付/当面付。未接通的只展示并明示，保存/启用/下单都 409，不假下单。
+ */
+export const PAYMENT_CHECKOUT_CHOICES: {
+  channel: string; channelLabel: string; value: string; label: string; supported: boolean
+}[] = [
+  { channel: 'wechat', channelLabel: '微信支付', value: 'official_payment', label: '官方支付', supported: false },
+  { channel: 'wechat', channelLabel: '微信支付', value: 'face_to_face', label: '当面付', supported: false },
+  { channel: 'wechat', channelLabel: '微信支付', value: 'native_qr', label: 'Native二维码', supported: true },
+  { channel: 'alipay', channelLabel: '支付宝', value: 'official_payment', label: '官方支付', supported: true },
+  { channel: 'alipay', channelLabel: '支付宝', value: 'face_to_face', label: '当面付', supported: true },
+]
+/** 历史/口语别名归一到注册表值，保存时落规范值 */
+const CHECKOUT_ALIASES: Record<string, Record<string, string>> = {
+  wechat: { qr: 'native_qr', native: 'native_qr', scan: 'native_qr' },
+  alipay: { redirect: 'official_payment', page_pay: 'official_payment', computer: 'official_payment', web: 'official_payment' },
+}
+export function normalizeCheckoutKind(channel: string, raw: unknown): string {
+  const kind = String(raw ?? '').trim().toLowerCase()
+  if (!kind) return LEGACY_CHANNEL_META[channel]?.checkoutKind ?? ''
+  return CHECKOUT_ALIASES[channel]?.[kind] ?? kind
+}
+export function paymentCheckoutOption(channel: string, rawKind: unknown): PaymentCheckoutOption | null {
+  const kind = normalizeCheckoutKind(channel, rawKind)
+  return PAYMENT_CHECKOUT_OPTIONS.find((o) => o.channel === channel && o.value === kind) ?? null
+}
+export function paymentCheckoutLabel(channel: string, rawKind: unknown): string {
+  const kind = normalizeCheckoutKind(channel, rawKind)
+  const choice = PAYMENT_CHECKOUT_CHOICES.find((o) => o.channel === channel && o.value === kind)
+  if (choice) return choice.label
+  return String(rawKind ?? '').trim() ? '不受支持的结算方式' : '未选择结算方式（仅维护配置）'
+}
+/** 已有适配器的渠道只认注册表组合；未知渠道可维护配置，但结算时同样明示不支持 */
+export function assertSupportedCheckoutCombo(channel: string, rawKind: unknown): PaymentCheckoutOption | null {
+  const option = paymentCheckoutOption(channel, rawKind)
+  if (option) return option
+  if (hasPaymentAdapter(channel)) {
+    const supported = PAYMENT_CHECKOUT_OPTIONS.filter((o) => o.channel === channel)
+      .map((o) => o.label).join('、')
+    const picked = paymentCheckoutLabel(channel, rawKind)
+    throw createError({
+      statusCode: 409,
+      message: `${paymentChannelLabel(channel)}「${picked}」暂未接通，不能保存为结算方式，请改选「${supported}」`,
+    })
+  }
+  return null
+}
+/** 后台表单用：结算下拉（全集+是否接通）+ 渠道模板（键字母序、地址预填官方默认、密钥空） */
+export function paymentCheckoutAdminMeta() {
+  const templateDefaults: Record<string, Record<string, string | number | boolean>> = {
+    wechat: { api_base: 'https://api.mch.weixin.qq.com', webhook_tolerance_seconds: 300 },
+    alipay: { gateway_url: 'https://openapi.alipay.com/gateway.do', mode: 'official', sandbox: false },
+  }
+  const templateOptionByChannel = new Map<string, PaymentCheckoutOption>()
+  for (const o of PAYMENT_CHECKOUT_OPTIONS)
+    if (!templateOptionByChannel.has(o.channel)) templateOptionByChannel.set(o.channel, o)
+  return {
+    checkoutOptions: PAYMENT_CHECKOUT_OPTIONS.map((o) => ({
+      channel_type: o.channel, channelLabel: o.channelLabel, value: o.value,
+      label: o.label, description: o.description,
+      presentation: o.presentation, presentationLabel: o.presentationLabel,
+      requiredFields: o.requiredFields, optionalFields: o.optionalFields, supported: true,
+    })),
+    checkoutChoices: PAYMENT_CHECKOUT_CHOICES.map((o) => ({
+      channel_type: o.channel, channelLabel: o.channelLabel, value: o.value,
+      label: o.label, supported: o.supported,
+    })),
+    templates: [...templateOptionByChannel.values()].map((o) => {
+      // 模板字段 = 该渠道全部已知参数（必填+可选），键字母序
+      const allFields = [...new Set([...o.requiredFields, ...o.optionalFields,
+        ...(o.channel === 'alipay' ? ['return_url'] : [])])].sort()
+      return {
+        channel_type: o.channel, channelLabel: o.channelLabel,
+        checkout_kind: o.value, checkoutLabel: o.label,
+        name: o.channelLabel, description: o.description,
+        fields: allFields.map((field) => {
+          const def = getConfigDef(legacyChannelKey(o.channel, field))
+          return {
+            key: field,
+            label: paymentConfigFieldLabel(o.channel, field),
+            required: o.requiredFields.includes(field),
+            secret: isSecretConfigField(o.channel, field),
+            type: def?.type === 'boolean' || field === 'sandbox' ? 'boolean' : 'string',
+            placeholder: def?.placeholder ?? null,
+            defaultValue: templateDefaults[o.channel]?.[field]
+              ?? (def?.type === 'boolean' ? false : ''),
+          }
+        }),
+      }
+    }),
+    configFieldLabels: paymentConfigFieldLabels(),
+  }
 }
 
 export const legacyChannelKey = (channel: string, field: string) =>
@@ -78,7 +268,7 @@ export function normalizeChannelType(raw: unknown): string {
   if (!/^[a-z][a-z0-9_-]{0,31}$/.test(channel))
     throw createError({
       statusCode: 400,
-      message: 'channel_type 须为小写字母开头、仅含字母/数字/下划线/连字符的标识（最长 32 位）',
+      message: '渠道标识须为小写字母开头、仅含字母/数字/下划线/连字符（最长 32 位）',
     })
   return channel
 }
@@ -94,10 +284,11 @@ export function parseLegacyPaymentChannelKey(key: string): { channel: string, fi
 }
 
 /** 敏感字段判定：历史渠道看注册表，通用渠道按字段名启发式（回显掩码、保存掩码保留） */
-export function isSecretConfigField(channel: string, field: string): boolean {
+export function isSecretConfigField(channel: string, fieldRaw: string): boolean {
+  const field = normalizeConfigFieldKey(fieldRaw)
   const def = getConfigDef(legacyChannelKey(channel, field))
   if (def) return def.type === 'secret'
-  return /(secret|private|password|passwd|token|api_?key|access_?key)/i.test(field)
+  return /(secret|private|password|passwd|token|api_?v?3?_?key|access_?key)/i.test(field)
 }
 
 type ChannelRow = {
@@ -144,9 +335,16 @@ function normalizeConfig(
   raw: Record<string, unknown> | null | undefined,
 ): Record<string, PaymentChannelConfigValue> {
   const out: Record<string, PaymentChannelConfigValue> = {}
-  for (const [field, v] of Object.entries(raw ?? {})) {
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out[field] = v
+  for (const [fieldRaw, v] of Object.entries(raw ?? {})) {
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') continue
+    const field = normalizeConfigFieldKey(fieldRaw)
+    // 神泉 camelCase 与本端 snake_case 同存时，规范键非空优先，空则用别名值
+    const existing = out[field]
+    if (existing === undefined || String(existing).trim() === '' || String(v).trim() !== '')
+      if (fieldRaw === field || existing === undefined || String(existing).trim() === '') out[field] = v
   }
+  if (out.mode === 'official_payment') out.mode = 'official'
+  if (out.mode === 'face') out.mode = 'face_to_face'
   // 历史渠道已知字段补默认并规整类型，通用字段原样保留
   for (const field of LEGACY_CHANNEL_META[channel]?.fields ?? []) {
     const def = getConfigDef(legacyChannelKey(channel, field))
@@ -262,7 +460,7 @@ function rowToView(row: ChannelRow): PaymentChannelConfigView {
     id: row.id,
     appCode: row.app_code,
     channel,
-    checkoutKind: row.checkout_kind || meta?.checkoutKind || '',
+    checkoutKind: normalizeCheckoutKind(channel, row.checkout_kind || meta?.checkoutKind || ''),
     name: row.name || meta?.name || channel,
     description: row.description || meta?.description || '',
     status: row.status === 1 ? 1 : 0,
@@ -318,22 +516,22 @@ function validateConfigEntry(
   raw: unknown,
 ): PaymentChannelConfigValue {
   if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(field))
-    throw createError({ statusCode: 400, message: `config 字段名无效：${field}` })
-  const def = getConfigDef(legacyChannelKey(channel, field))
+    throw createError({ statusCode: 400, message: '商户参数标识无效，请用字母开头、仅含字母/数字/下划线/连字符' })
+  const def = getConfigDef(legacyChannelKey(channel, normalizeConfigFieldKey(field)))
   if (def) {
-    const value = validateConfigValue(legacyChannelKey(channel, field), raw)
+    const value = validateConfigValue(legacyChannelKey(channel, normalizeConfigFieldKey(field)), raw)
     return typeof value === 'boolean' || typeof value === 'number' ? value : String(value)
   }
   if (typeof raw === 'boolean' || typeof raw === 'number') {
     if (typeof raw === 'number' && !Number.isFinite(raw))
-      throw createError({ statusCode: 400, message: `config.${field} 必须是有限数字` })
+      throw createError({ statusCode: 400, message: `「${paymentConfigFieldLabel(channel, field)}」必须是有限数字` })
     return raw
   }
   if (typeof raw !== 'string')
-    throw createError({ statusCode: 400, message: `config.${field} 必须是文本/数字/布尔` })
+    throw createError({ statusCode: 400, message: `「${paymentConfigFieldLabel(channel, field)}」必须是文本、数字或开关` })
   const v = raw.trim()
   if (v.length > 8000)
-    throw createError({ statusCode: 400, message: `config.${field} 不能超过 8000 字` })
+    throw createError({ statusCode: 400, message: `「${paymentConfigFieldLabel(channel, field)}」不能超过 8000 字` })
   return v
 }
 
@@ -371,6 +569,7 @@ export function savePaymentChannelConfig(
   const configChanges = new Map<string, PaymentChannelConfigValue | null | 'keep'>()
   let extraValue: Record<string, unknown> | undefined
   let configObjectSeen = false
+  let checkoutTouched = false
 
   const planConfigEntry = (field: string, raw: unknown, fromObject: boolean) => {
     if (raw === null) {
@@ -387,18 +586,19 @@ export function savePaymentChannelConfig(
   for (const [field, raw] of entries) {
     if (field === 'channel_type') {
       nextChannel = normalizeChannelType(raw)
+      checkoutTouched = true
       continue
     }
     if (field === 'enabled' || field === 'status') {
       if (raw === null) status = 0
       else if (field === 'status') {
         if (raw !== 0 && raw !== 1 && raw !== '0' && raw !== '1')
-          throw createError({ statusCode: 400, message: 'status 必须是 0 或 1' })
+          throw createError({ statusCode: 400, message: '启用状态无效' })
         status = Number(raw)
       } else if (typeof raw === 'boolean') status = raw ? 1 : 0
       else if (typeof raw === 'string' && ['true', '1'].includes(raw.trim().toLowerCase())) status = 1
       else if (typeof raw === 'string' && ['false', '0'].includes(raw.trim().toLowerCase())) status = 0
-      else throw createError({ statusCode: 400, message: 'enabled 必须是布尔值' })
+      else throw createError({ statusCode: 400, message: '启用开关必须是开或关' })
       continue
     }
     if (field === 'sort_order') {
@@ -406,26 +606,27 @@ export function savePaymentChannelConfig(
       else {
         const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN
         if (!Number.isInteger(n) || n < -9999 || n > 9999)
-          throw createError({ statusCode: 400, message: 'sort_order 必须是 -9999 到 9999 的整数' })
+          throw createError({ statusCode: 400, message: '排序权重必须是 -9999 到 9999 的整数' })
         sortOrder = n
       }
       continue
     }
     if (field === 'name' || field === 'description' || field === 'checkout_kind') {
+      if (field === 'checkout_kind') checkoutTouched = true
       const fallback = field === 'name' ? meta?.name ?? channel
         : field === 'description' ? meta?.description ?? '' : meta?.checkoutKind ?? ''
       if (raw === null) { metaValues[field] = fallback; continue }
       if (typeof raw !== 'string')
-        throw createError({ statusCode: 400, message: `${field} 必须是文本` })
+        throw createError({ statusCode: 400, message: '渠道名称、说明与结算方式必须是文本' })
       const v = raw.trim()
       if (v.length > (field === 'description' ? 300 : 100))
-        throw createError({ statusCode: 400, message: `${field} 过长` })
+        throw createError({ statusCode: 400, message: '渠道名称、说明或结算方式过长' })
       metaValues[field] = v || fallback
       continue
     }
     if (field === 'config') {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-        throw createError({ statusCode: 400, message: 'config 必须是对象（键值）' })
+        throw createError({ statusCode: 400, message: '商户参数必须是键值对象' })
       configObjectSeen = true
       for (const [k, v] of Object.entries(raw as Record<string, unknown>))
         planConfigEntry(k, v, true)
@@ -434,7 +635,7 @@ export function savePaymentChannelConfig(
     if (field === 'extra') {
       if (raw === null) { extraValue = {}; continue }
       if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-        throw createError({ statusCode: 400, message: 'extra 必须是 JSON 对象' })
+        throw createError({ statusCode: 400, message: '扩展数据必须是 JSON 对象' })
       extraValue = raw as Record<string, unknown>
       continue
     }
@@ -450,9 +651,9 @@ export function savePaymentChannelConfig(
   try {
     const row = getRow(channel, db)
     if (opts.createOnly && row)
-      throw createError({ statusCode: 409, message: `渠道 ${channel} 已存在，请直接编辑` })
+      throw createError({ statusCode: 409, message: '该渠道已存在，请直接编辑' })
     if (nextChannel !== channel && getRow(nextChannel, db))
-      throw createError({ statusCode: 409, message: `渠道 ${nextChannel} 已存在，不能改名覆盖` })
+      throw createError({ statusCode: 409, message: '目标渠道标识已存在，不能改名覆盖' })
     const before: PaymentChannelConfigView = row ? rowToView(row) : {
       id: `${PAYMENT_CHANNEL_APP_CODE}:${channel}`,
       appCode: PAYMENT_CHANNEL_APP_CODE,
@@ -496,7 +697,11 @@ export function savePaymentChannelConfig(
     }
     const nextName = metaValues.name ?? before.name
     const nextDescription = metaValues.description ?? before.description
-    const nextCheckoutKind = metaValues.checkout_kind ?? before.checkoutKind
+    let nextCheckoutKind = normalizeCheckoutKind(nextChannel, metaValues.checkout_kind ?? before.checkoutKind)
+    // 保存校验组合：表单改了渠道/结算方式、或正要启用时，不支持的组合直接 409，不落库
+    if (checkoutTouched || nextStatus === 1) {
+      assertSupportedCheckoutCombo(nextChannel, nextCheckoutKind)
+    }
     for (const [column, cur, next] of [
       ['name', before.name, nextName],
       ['description', before.description, nextDescription],
@@ -650,10 +855,13 @@ export function splitPaymentChannelValues(values: Record<string, unknown>) {
 /** 后台视图：通用表单数据，敏感 config 值只回掩码 + 是否已配置 */
 export function paymentChannelAdminView(view: PaymentChannelConfigView) {
   const meta = LEGACY_CHANNEL_META[view.channel]
+  const checkoutOption = paymentCheckoutOption(view.channel, view.checkoutKind)
   const configEntries = Object.entries(view.config).map(([field, raw]) => {
     const secret = isSecretConfigField(view.channel, field)
     return {
       key: field,
+      label: paymentConfigFieldLabel(view.channel, field),
+      required: checkoutOption?.requiredFields.includes(field) ?? false,
       value: secret ? (String(raw) !== '' ? '********' : '') : raw,
       secret,
       configured: String(raw) !== '',
@@ -672,7 +880,7 @@ export function paymentChannelAdminView(view: PaymentChannelConfigView) {
       key,
       field,
       group: 'payment',
-      label: def?.label ?? field,
+      label: field === 'enabled' ? `${paymentChannelLabel(view.channel)}开关` : paymentConfigFieldLabel(view.channel, field),
       description: def?.description ?? '',
       type: def?.type ?? (secret ? 'secret' : typeof raw === 'boolean' ? 'boolean' : 'string'),
       placeholder: def?.placeholder ?? null,
@@ -681,9 +889,7 @@ export function paymentChannelAdminView(view: PaymentChannelConfigView) {
       configured: secret ? String(raw) !== '' : true,
       hasDbValue: true,
       source: view.source,
-      sourceLabel: view.source === 'table'
-        ? '支付渠道表 payment_channel_configs'
-        : '旧配置键双读回落（整段解密失败）',
+      sourceLabel: view.source === 'table' ? '支付渠道表' : '旧配置双读回落（解密失败）',
       decryptError: secret && view.decryptError,
     }
   })
@@ -693,6 +899,11 @@ export function paymentChannelAdminView(view: PaymentChannelConfigView) {
     channel: view.channel,
     channel_type: view.channel,
     checkout_kind: view.checkoutKind,
+    checkout_label: paymentCheckoutLabel(view.channel, view.checkoutKind),
+    checkout_supported: !!checkoutOption,
+    presentation: checkoutOption?.presentation ?? null,
+    presentation_label: checkoutOption?.presentationLabel ?? null,
+    channel_label: paymentChannelLabel(view.channel),
     name: view.name,
     description: view.description,
     status: view.status,
@@ -702,7 +913,7 @@ export function paymentChannelAdminView(view: PaymentChannelConfigView) {
     configEntries,
     extra: view.extra,
     hasAdapter: view.hasAdapter,
-    adapterLabel: view.hasAdapter ? '已有运行时适配器' : '无运行时适配器，仅维护配置',
+    adapterLabel: checkoutOption ? `可结算 · ${checkoutOption.presentationLabel}` : view.hasAdapter ? '结算方式不受支持' : '仅维护配置，暂不能结算',
     source: view.source,
     decryptError: view.decryptError,
     updated_at: view.updatedAt,

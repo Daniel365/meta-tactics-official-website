@@ -16,6 +16,11 @@ import {
   hasPaymentAdapter,
   listPaymentChannelConfigs,
   paymentChannelAdminView,
+  paymentChannelLabel,
+  paymentCheckoutAdminMeta,
+  paymentCheckoutLabel,
+  paymentCheckoutOption,
+  paymentConfigFieldLabel,
   PAYMENT_CHANNEL_APP_CODE,
 } from './payment-channel-config'
 import { ensureContentSchema } from './content'
@@ -111,46 +116,49 @@ CREATE INDEX IF NOT EXISTS idx_pay_refunds_status ON pay_refunds(status, id DESC
 /* ---------------------------------------------------------- 渠道开关 */
 
 /**
- * available 的必填项：缺 notify_url 就算下单成功也收不到回调、无法履约，
- * 缺平台公钥无法验回调——这两项齐了才算可用，不假下单。
- */
-const CHANNEL_REQUIRED: Record<string, string[]> = {
-  wechat: ['app_id', 'mch_id', 'api_v3_key', 'private_key', 'cert_serial', 'platform_public_key', 'notify_url'],
-  alipay: ['app_id', 'private_key', 'public_key', 'notify_url'],
-}
-
-/**
- * 渠道可用判定读表：status 启用 + config 必填齐备（缺项仍报旧键名，方便对照）。
- * 未知渠道无运行时适配器：只维护配置，available 恒 false 并明示，不假装可用。
+ * 可用判定按「渠道 + 结算方式」分发：必填项随结算方式走（如微信扫码要商户号与证书
+ * 序列号，支付宝跳转要应用私钥与支付宝公钥），缺回调地址就算下单成功也收不到回调。
+ * 不支持的组合 available 恒 false 并明示原因，下单直接 409，不假下单。
  */
 export function channelState(channel: string) {
   const view = getPaymentChannelConfig(channel)
   const adapter = hasPaymentAdapter(channel)
+  const option = paymentCheckoutOption(channel, view?.checkoutKind ?? '')
   const enabled = view?.status === 1
-  const required = CHANNEL_REQUIRED[channel] ?? []
-  const missing = adapter
-    ? required
+  const missing = option
+    ? option.requiredFields
       .filter((f) => !String(view?.config[f] ?? '').trim())
-      .map((f) => `payment.${channel}.${f}`)
+      .map((f) => paymentConfigFieldLabel(channel, f))
     : []
-  // APIv3 密钥必须是 32 字节，否则回调解密必失败——配置阶段就明示不可用
-  if (channel === 'wechat') {
+  // 接口密钥必须是 32 字节，否则回调解密必失败——配置阶段就明示不可用
+  if (channel === 'wechat' && option) {
     const k = String(view?.config.api_v3_key ?? '').trim()
     if (k && Buffer.byteLength(k, 'utf8') !== 32)
-      missing.push('payment.wechat.api_v3_key(须为32字节)')
+      missing.push(`${paymentConfigFieldLabel(channel, 'api_v3_key')}（须为 32 字节）`)
   }
+  const unsupportedReason = !adapter
+    ? '该渠道暂未接通结算，仅维护配置'
+    : !option
+      ? `${paymentChannelLabel(channel)}「${paymentCheckoutLabel(channel, view?.checkoutKind ?? '')}」暂未接通，请在后台支付配置里改成受支持的结算方式`
+      : null
   return {
     channel,
-    name: view?.name ?? channel,
+    name: view?.name ?? paymentChannelLabel(channel),
+    channelLabel: paymentChannelLabel(channel),
     checkoutKind: view?.checkoutKind ?? '',
+    checkoutLabel: paymentCheckoutLabel(channel, view?.checkoutKind ?? ''),
+    checkoutSupported: !!option,
+    presentation: option?.presentation ?? null,
+    presentationLabel: option?.presentationLabel ?? null,
+    unsupportedReason,
     status: view?.status ?? 0,
     sortOrder: view?.sortOrder ?? 0,
     enabled,
     hasAdapter: adapter,
-    adapterLabel: adapter ? '已有运行时适配器' : '无运行时适配器，仅维护配置',
-    configured: adapter && !!view && missing.length === 0,
+    adapterLabel: option ? `可结算 · ${option.presentationLabel}` : unsupportedReason,
+    configured: !!option && !!view && missing.length === 0,
     missing,
-    available: adapter && enabled && missing.length === 0,
+    available: !!option && enabled && missing.length === 0,
   }
 }
 
@@ -192,6 +200,7 @@ export function adminPaymentChannelsView() {
       })(),
     })),
     general,
+    ...paymentCheckoutAdminMeta(),
   }
 }
 
@@ -232,6 +241,9 @@ export function publicOrder(o: OrderRow) {
 
 export type ChannelPayment = {
   channel: 'wechat' | 'alipay'
+  checkoutKind: string
+  checkoutLabel: string
+  presentation: 'qr' | 'redirect'
   mode: 'qr' | 'redirect'
   /** 微信 Native 二维码内容，前端渲染二维码 */
   codeUrl?: string
@@ -288,10 +300,10 @@ export async function createOrder(input: {
       throw createError({ statusCode: 409, message: '手工开通通道已关闭' })
   } else {
     const st = channelState(channel)
-    if (!st.hasAdapter)
-      throw createError({ statusCode: 409, message: `渠道 ${channel} 无运行时适配器，仅维护配置，不能下单；请走个人收款码 + 后台手工开通` })
+    if (!st.checkoutSupported)
+      throw createError({ statusCode: 409, message: `${st.unsupportedReason}，不能下单；请走个人收款码 + 后台手工开通` })
     if (!st.available)
-      throw createError({ statusCode: 409, message: `${st.name}未开通（渠道开关默认关/商户参数未配置），请走个人收款码 + 后台手工开通` })
+      throw createError({ statusCode: 409, message: `${st.name}未开通（开关未开或商户参数未填齐${st.missing.length ? `，还缺：${st.missing.join('、')}` : ''}），请走个人收款码 + 后台手工开通` })
   }
 
   const attempt = Number.isInteger(input.attempt) && (input.attempt as number) >= 1 ? (input.attempt as number) : 1
@@ -329,9 +341,16 @@ export async function createOrder(input: {
 }
 
 function paymentFromStored(channel: 'wechat' | 'alipay', payUrl: string): ChannelPayment {
-  return channel === 'wechat'
-    ? { channel, mode: 'qr', codeUrl: payUrl }
-    : { channel, mode: 'redirect', redirectUrl: payUrl }
+  const option = paymentCheckoutOption(channel, getPaymentChannelConfig(channel)?.checkoutKind ?? '')
+  const presentation = option?.presentation ?? (channel === 'wechat' ? 'qr' : 'redirect')
+  return {
+    channel,
+    checkoutKind: option?.value ?? '',
+    checkoutLabel: option?.label ?? paymentChannelLabel(channel),
+    presentation,
+    mode: presentation,
+    ...(presentation === 'qr' ? { codeUrl: payUrl } : { redirectUrl: payUrl }),
+  }
 }
 
 /** 向真实渠道下单并把支付参数落库；失败置 failed + 502（不留假单） */
@@ -339,10 +358,19 @@ async function placeChannelOrder(
   order: OrderRow, returnPath: string | undefined, db: DatabaseSync,
 ): Promise<ChannelPayment> {
   const channel = order.channel as 'wechat' | 'alipay'
+  // 按渠道 + 结算方式分发呈现：微信扫码出二维码，支付宝电脑网站跳转
+  const option = paymentCheckoutOption(channel, getPaymentChannelConfig(channel)?.checkoutKind ?? '')
+  if (!option)
+    throw createError({
+      statusCode: 409,
+      message: `${paymentChannelLabel(channel)}当前结算方式暂未接通，不能下单；请走个人收款码 + 后台手工开通`,
+    })
   try {
-    const payment = channel === 'wechat'
+    const payment = option.channel === 'wechat' && option.value === 'native_qr'
       ? await wechatNativeOrder(order)
-      : alipayPagePayOrder(order, returnPath)
+      : option.channel === 'alipay' && option.value === 'face_to_face'
+        ? await alipayFaceToFaceOrder(order)
+        : alipayPagePayOrder(order, returnPath)
     const payUrl = payment.codeUrl ?? payment.redirectUrl ?? ''
     db.prepare("UPDATE pay_orders SET pay_url = ?, updated_at = datetime('now') WHERE biz_order_no = ?")
       .run(payUrl, order.biz_order_no)
@@ -352,7 +380,7 @@ async function placeChannelOrder(
       .run(order.biz_order_no)
     throw createError({
       statusCode: 502,
-      message: `${channel === 'wechat' ? '微信' : '支付宝'}下单失败：${String(e?.message ?? e).slice(0, 300)}`,
+      message: `${paymentChannelLabel(channel)}下单失败：${String(e?.message ?? e).slice(0, 300)}`,
     })
   }
 }
@@ -402,6 +430,8 @@ function wechatCfg() {
     platformPublicKey: str('platform_public_key'),
     platformSerial: str('platform_serial'),
     notifyUrl: str('notify_url'),
+    apiBase: str('api_base'),
+    webhookToleranceSeconds: Number(c.webhook_tolerance_seconds) || 300,
   }
 }
 
@@ -430,8 +460,10 @@ async function wechatRequest(method: 'GET' | 'POST', urlPath: string, bodyObj?: 
     `WECHATPAY2-SHA256-RSA2048 mchid="${c.mchId}",nonce_str="${nonce}",` +
     `timestamp="${timestamp}",serial_no="${c.certSerial}",signature="${signature}"`
   let res: Response
+  const apiBase = /^https:\/\/[a-z0-9.-]+\.mch\.weixin\.qq\.com$/i.test(c.apiBase)
+    ? c.apiBase.replace(/\/$/, '') : WECHAT_API_HOST
   try {
-    res = await fetch(`${WECHAT_API_HOST}${urlPath}`, {
+    res = await fetch(`${apiBase}${urlPath}`, {
       method,
       headers: {
         Authorization: authorization,
@@ -475,7 +507,7 @@ async function wechatNativeOrder(order: OrderRow): Promise<ChannelPayment> {
     amount: { total: order.amount_fen, currency: 'CNY' },
   })
   if (!res?.code_url) throw new Error('Native 下单成功但未返回 code_url')
-  return { channel: 'wechat', mode: 'qr', codeUrl: String(res.code_url) }
+  return { channel: 'wechat', checkoutKind: 'native_qr', checkoutLabel: 'Native二维码', presentation: 'qr', mode: 'qr', codeUrl: String(res.code_url) }
 }
 
 /** 解密微信回调 resource：AES-256-GCM，key=APIv3 密钥 UTF-8 字节，末 16 字节为 tag */
@@ -484,7 +516,7 @@ export function decryptWechatResource(
   resource: { ciphertext: string; nonce: string; associated_data?: string },
 ): any {
   const key = Buffer.from(String(apiV3Key ?? ''), 'utf8')
-  if (key.length !== 32) throw new Error(`api_v3_key 必须是 32 字节，当前 ${key.length} 字节`)
+  if (key.length !== 32) throw new Error(`API v3 Key 必须是 32 字节，当前 ${key.length} 字节`)
   const ciphertext = Buffer.from(String(resource?.ciphertext ?? ''), 'base64')
   if (ciphertext.length <= 16) throw new Error('回调 resource.ciphertext 异常（过短）')
   const decipher = createDecipheriv(
@@ -512,13 +544,16 @@ function alipayCfg() {
     returnUrl: str('return_url'),
     sellerId: str('seller_id'),
     sandbox: c.sandbox === true,
+    gatewayUrl: str('gateway_url'),
   }
 }
 
 function alipayGateway() {
-  return alipayCfg().sandbox
-    ? 'https://openapi-sandbox.dl.alipaydev.com/gateway.do'
-    : 'https://openapi.alipay.com/gateway.do'
+  const c = alipayCfg()
+  if (c.sandbox) return 'https://openapi-sandbox.dl.alipaydev.com/gateway.do'
+  // 模板预填的官方网关可改，但只认支付宝域名，防把签名请求发去别处
+  if (/^https:\/\/[a-z0-9.-]+\.alipay\.com\/gateway\.do$/i.test(c.gatewayUrl)) return c.gatewayUrl
+  return 'https://openapi.alipay.com/gateway.do'
 }
 
 /** 请求签名内容：排除 sign 与空值，sign_type 参与签名 */
@@ -589,8 +624,29 @@ function alipayPagePayOrder(order: OrderRow, returnPath?: string): ChannelPaymen
     { notify_url: c.notifyUrl, ...(returnUrl ? { return_url: returnUrl } : {}) },
   )
   return {
-    channel: 'alipay', mode: 'redirect',
+    channel: 'alipay', checkoutKind: 'official_payment', checkoutLabel: '官方支付',
+    presentation: 'redirect', mode: 'redirect',
     redirectUrl: `${alipayGateway()}?${new URLSearchParams(params).toString()}`,
+  }
+}
+
+/** 支付宝当面付：trade.precreate 拿 qr_code，收银台展示二维码扫码付款 */
+async function alipayFaceToFaceOrder(order: OrderRow): Promise<ChannelPayment> {
+  const c = alipayCfg()
+  const node = await alipayCallGateway(
+    'alipay.trade.precreate',
+    {
+      out_trade_no: order.biz_order_no,
+      total_amount: fenToYuan(order.amount_fen),
+      subject: order.subject.slice(0, 120),
+      timeout_express: '30m',
+    },
+    { notify_url: c.notifyUrl },
+  )
+  if (!node?.qr_code) throw new Error('当面付下单成功但未返回二维码')
+  return {
+    channel: 'alipay', checkoutKind: 'face_to_face', checkoutLabel: '当面付',
+    presentation: 'qr', mode: 'qr', codeUrl: String(node.qr_code),
   }
 }
 
@@ -618,7 +674,7 @@ export function extractAlipayResponseNode(rawText: string, nodeKey: string): str
 }
 
 async function alipayCallGateway(
-  method: string, bizContent: Record<string, unknown>,
+  method: string, bizContent: Record<string, unknown>, extra: Record<string, string> = {},
 ): Promise<any> {
   const c = alipayCfg()
   let res: Response
@@ -626,7 +682,7 @@ async function alipayCallGateway(
     res = await fetch(alipayGateway(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
-      body: new URLSearchParams(alipaySignedParams(method, bizContent)).toString(),
+      body: new URLSearchParams(alipaySignedParams(method, bizContent, extra)).toString(),
       signal: AbortSignal.timeout(CHANNEL_HTTP_TIMEOUT_MS),
     })
   } catch (e: any) {
@@ -758,7 +814,7 @@ export function handleWechatNotify(
   if (!timestamp || !nonce || !signature || !serial)
     throw createError({ statusCode: 400, message: '回调缺少 Wechatpay-* 头' })
   const ts = Number(timestamp)
-  if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300)
+  if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > Math.min(3600, Math.max(0, c.webhookToleranceSeconds)))
     throw createError({ statusCode: 400, message: '回调时间戳超出允许偏移' })
   if (c.platformSerial && serial !== c.platformSerial)
     throw createError({ statusCode: 401, message: '回调平台证书序列号与配置不一致' })
@@ -775,7 +831,7 @@ export function handleWechatNotify(
     throw createError({ statusCode: 400, message: '回调缺少 resource.ciphertext' })
   const txn = decryptWechatResource(c.apiV3Key, payload.resource)
   if (txn?.appid !== c.appId || txn?.mchid !== c.mchId)
-    throw createError({ statusCode: 400, message: '回调 appid/mchid 与配置不一致，拒绝履约' })
+    throw createError({ statusCode: 400, message: '回调的 App ID/商户号与配置不一致，拒绝履约' })
   if (txn?.trade_state && txn.trade_state !== 'SUCCESS')
     return { ok: true, ignored: true, eventType: String(txn.trade_state) }
   const paidFen = txn?.amount?.total
@@ -811,9 +867,9 @@ export function handleAlipayNotify(
   if (!rsaSha256Verify(c.publicKey, alipayNotifySignContent(params), sign))
     throw createError({ statusCode: 401, message: '回调验签失败' })
   if (String(params.app_id ?? '') !== c.appId)
-    throw createError({ statusCode: 400, message: '回调 app_id 与配置不一致，拒绝履约' })
+    throw createError({ statusCode: 400, message: '回调的应用 App ID 与配置不一致，拒绝履约' })
   if (c.sellerId && String(params.seller_id ?? '') !== c.sellerId)
-    throw createError({ statusCode: 400, message: '回调 seller_id 与配置不一致，拒绝履约' })
+    throw createError({ statusCode: 400, message: '回调的卖家编号与配置不一致，拒绝履约' })
   const outTradeNo = params.out_trade_no ?? ''
   const totalAmount = params.total_amount ?? ''
   if (!outTradeNo || !totalAmount)

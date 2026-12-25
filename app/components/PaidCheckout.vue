@@ -5,7 +5,7 @@
  * - 渠道可用性以 /api/paid/channels 为准：入口始终展示（选档位/填邮箱/选渠道），
  *   未开通时渠道与支付按钮禁用并明示，不假下单；已有凭证走下方手工通道。
  * - 金额只展示、后端核价：前端不传金额，建单后以订单快照金额为准。
- * - 微信展示 code_url 二维码并轮询订单；支付宝跳转收银台（新开页保留本页轮询，
+ * - 按渠道 + 结算方式分发呈现：微信扫码展示二维码并轮询订单；支付宝官方支付跳转收银台、当面付展示二维码（新开页保留本页轮询，
  *   同页跳转回来也能凭 sessionStorage 恢复轮询）。
  * - 履约只认服务端订单 paid（验签回调/主动查单），paid 后自动登录凭证并通知父组件解锁。
  */
@@ -15,11 +15,16 @@ type CheckoutOption = {
   label: string
   priceFen: number
 }
-type ChannelState = { channel: 'wechat' | 'alipay'; available: boolean }
+type ChannelState = {
+  channel: string; name?: string; available: boolean
+  checkoutKind?: string; checkoutLabel?: string
+  presentation?: 'qr' | 'redirect' | null; presentationLabel?: string | null
+  checkoutSupported?: boolean
+}
 type OrderResp = {
   bizOrderNo: string; status: string; amountFen: number; subject: string
   expiresAt: string | null; channelSyncError?: string | null
-  payment?: { channel: string; mode: 'qr' | 'redirect'; codeUrl?: string; redirectUrl?: string } | null
+  payment?: { channel: string; checkoutLabel?: string; presentation?: 'qr' | 'redirect'; mode: 'qr' | 'redirect'; codeUrl?: string; redirectUrl?: string } | null
 }
 
 const props = defineProps<{ options: CheckoutOption[] }>()
@@ -32,13 +37,21 @@ const { data: channelsData } = await useFetch<{ channels: ChannelState[] }>('/ap
 })
 const channels = computed<ChannelState[]>(() => channelsData.value?.channels ?? [])
 const available = computed(() => channels.value.filter((c) => c.available))
-/* 未开通也展示微信/支付宝两档（禁用），让入口形态完整、不误以为没有收银台 */
+/* 未开通也展示微信扫码/支付宝跳转两档（禁用），让入口形态完整、不误以为没有收银台 */
 const displayChannels = computed<ChannelState[]>(() =>
   available.value.length
     ? available.value
-    : [{ channel: 'wechat', available: false }, { channel: 'alipay', available: false }],
+    : [
+        { channel: 'wechat', name: '微信支付', checkoutLabel: 'Native二维码', presentation: 'qr', presentationLabel: '扫码付款', available: false },
+        { channel: 'alipay', name: '支付宝', checkoutLabel: '官方支付', presentation: 'redirect', presentationLabel: '跳转付款', available: false },
+      ],
 )
-const channel = ref<'wechat' | 'alipay'>('wechat')
+const channel = ref('wechat')
+const selectedChannel = computed(() => displayChannels.value.find((c) => c.channel === channel.value))
+const channelButtonLabel = (c: ChannelState) => {
+  const name = c.name || (c.channel === 'wechat' ? '微信支付' : c.channel === 'alipay' ? '支付宝' : '在线支付')
+  return c.checkoutLabel && !c.checkoutLabel.startsWith(name) ? `${name} · ${c.checkoutLabel}` : (c.checkoutLabel || name)
+}
 const optionIdx = ref(0)
 const email = ref('')
 const busy = ref(false)
@@ -160,9 +173,10 @@ async function submit() {
     try {
       sessionStorage.setItem(PENDING_KEY, JSON.stringify({ bizOrderNo: r.bizOrderNo, userKey }))
     } catch { /* ignore */ }
-    msg.value = channel.value === 'wechat'
-      ? '请用微信扫码付款，付款后将自动解锁…'
-      : '点击下方按钮前往支付宝付款，付款后将自动解锁…'
+    // 呈现由后端按渠道 + 结算方式分发：扫码出二维码，跳转给付款链接
+    msg.value = (r.payment?.presentation ?? r.payment?.mode) === 'qr'
+      ? '请扫码付款，付款后将自动解锁…'
+      : '点击下方按钮前往付款，付款后将自动解锁…'
     startPolling()
   } catch (e: any) {
     msg.value = e?.data?.message || '下单失败，请稍后重试'
@@ -226,7 +240,7 @@ function resetOrder() {
           :disabled="busy || c.available === false"
           @click="channel = c.channel"
         >
-          {{ c.channel === 'wechat' ? '微信支付' : '支付宝' }}
+          {{ channelButtonLabel(c) }}
         </button>
       </div>
       <button type="button" class="pd-checkout__pay" :disabled="busy || available.length === 0" @click="submit">
@@ -240,7 +254,7 @@ function resetOrder() {
       </p>
       <div v-if="codeUrl && !paid" class="pd-checkout__qr">
         <QrCode :value="codeUrl" :size="200" />
-        <p>打开微信扫一扫付款</p>
+        <p>{{ selectedChannel?.channel === 'wechat' ? '打开微信扫一扫付款' : '扫码付款' }}</p>
       </div>
       <a
         v-if="redirectUrl && !paid"
@@ -248,7 +262,7 @@ function resetOrder() {
         :href="redirectUrl"
         target="_blank"
         rel="noopener"
-      >前往支付宝付款</a>
+      >前往{{ selectedChannel?.name || '支付渠道' }}付款</a>
       <div v-if="!paid" class="pd-checkout__actions">
         <button type="button" class="pd-checkout__ghost" @click="pollOnce">我已支付，刷新状态</button>
         <button type="button" class="pd-checkout__ghost" @click="resetOrder">重新下单</button>
