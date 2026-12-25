@@ -88,12 +88,6 @@ main.card-page .card-stage {
 /* 粒子千变万化：与星河同层，压在玻璃卡与文字后面，永不挡点击 */
 .particle-morph { position: absolute !important; inset: 0; z-index: 0 !important; pointer-events: none; overflow: hidden; }
 .particle-morph__canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.particle-morph__label {
-  position: absolute; left: clamp(20px, 4vw, 64px); top: 104px;
-  font: 500 10px/1 var(--font-mono); letter-spacing: 2px; text-transform: uppercase;
-  color: var(--card-muted); opacity: .8; white-space: nowrap;
-}
-@media (max-width: 760px) { .particle-morph__label { top: 92px; letter-spacing: 1.2px; } }
 .card-page[data-theme='dark'] .card-stage::before { opacity: .08; }
 .card-page[data-theme='dark'] .card-stage::after { opacity: .9; }
 .card-page[data-theme='light'] .card-stage::before { opacity: .9; }
