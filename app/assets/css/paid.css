@@ -179,6 +179,17 @@
 .pd-mine__title:hover { color: var(--kb-accent); }
 .pd-mine__meta { font: 500 11.5px/1 var(--font-mono); color: var(--kb-muted); margin: 0; white-space: nowrap; }
 
+/* ---------- 技术分享单篇：正文居中一列，不贴左留大片空白 ---------- */
+.tech-read .kb-hero,
+.tech-read .pd-grid { max-width: 860px; margin-inline: auto; }
+.tech-read .pd-read { max-width: none; }
+.tech-read .pd-md { font: 400 16.5px/1.85 "Noto Sans SC", "PingFang SC", sans-serif; max-width: none; }
+.tech-read .rd-md p { margin: 0 0 1em; }
+.tech-read .rd-md h2 { margin: 1.8em 0 .6em; }
+.tech-read .rd-md h3 { margin: 1.5em 0 .5em; }
+.tech-read .rd-md ul, .tech-read .rd-md ol { margin: 0 0 1.1em; }
+.tech-read .rd-pager { max-width: none; }
+
 /* ---------- 响应式 ---------- */
 @media (max-width: 860px) {
   .pd-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }

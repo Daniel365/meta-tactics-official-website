@@ -129,7 +129,7 @@ function seedModules(db: DatabaseSync) {
     ['wiki', '知识库', '体系化专题，按书分卷，持续更新。', '/wiki', 'live', 1],
     ['blog', '技术分享', '实战复盘与技术笔记。', '/tech', 'live', 2],
     ['products', '产品孵化', '在营 / 内测 / 预告，状态透明。', '/products', 'soon', 3],
-    ['courses', '知识付费', '知光共创 / 流量操盘，付费专题可试看。', '/paid', 'live', 4],
+    ['courses', '知识付费', '付费专题可试看，解锁后读全文。', '/paid', 'live', 4],
   ]
   const stmt = db.prepare('INSERT INTO modules(key, title, subtitle, href, status, sort) VALUES(?, ?, ?, ?, ?, ?)')
   for (const r of rows) stmt.run(...r)
@@ -311,6 +311,10 @@ function openDb(): DatabaseSync {
   seedSettings(db)
   seedModules(db)
   fixModulesOnce(db)
+  // 知识付费模块副标题去知光字样（只改旧文案，后台改过的保留）
+  db.prepare(
+    "UPDATE modules SET subtitle = '付费专题可试看，解锁后读全文。', updated_at = datetime('now') WHERE key = 'courses' AND subtitle LIKE '%知光%'",
+  ).run()
   const n = db.prepare('SELECT COUNT(*) AS n FROM books').get() as { n: number }
   if (n.n === 0) importBooks(db)
   reseedIfOutdated(db)
@@ -430,9 +434,21 @@ export function getChapter(bookId: number, chapterId: number, db = useDb()) {
   return row
 }
 
+/**
+ * 知识库不展示知光共创相关专题（2026-12-25 定版）：只隐藏书架/搜索展示，
+ * 不删 books/chapters 数据，后台仍可管理；知识付费侧合集不受影响。
+ */
+const WIKI_HIDDEN_SLUGS = new Set([
+  'zhiguang', 'sop-199', 'operator-plan', 'traffic-basics', 'redbook-series',
+  'private-domain-manual', 'private-domain-camp', 'redbook-traffic',
+])
+function isWikiHidden(b: any) {
+  return WIKI_HIDDEN_SLUGS.has(b.slug) || /知光共创|共创199|共创操盘/.test(`${b.title ?? ''} ${b.subtitle ?? ''}`)
+}
+
 /** 知识库总览：专题 + 章节标题 + 阅读时长估算（500 字 / 分钟），给前台书架和搜索用 */
 export function wikiIndex(db = useDb()) {
-  const books = listBooks(db).filter((b: any) => b.published === 1) as any[]
+  const books = listBooks(db).filter((b: any) => b.published === 1 && !isWikiHidden(b)) as any[]
   const stmt = db.prepare('SELECT id, position, title, length(md) AS chars FROM chapters WHERE book_id = ? ORDER BY position, id')
   return books.map((b) => {
     const chapters = (stmt.all(b.id) as any[]).map((c) => ({

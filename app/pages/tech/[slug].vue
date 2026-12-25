@@ -28,7 +28,8 @@ const previewHtml = ref('')
 async function renderMd(md: string | undefined, target: typeof bodyHtml) {
   if (!md) { target.value = ''; return }
   const { marked } = await import('marked')
-  target.value = await marked.parse(md, { gfm: true, breaks: true })
+  /* breaks:false —— 单换行不再逐行 <br>，避免段落间大片空白（2026-12-25 排版修复） */
+  target.value = await marked.parse(md, { gfm: true, breaks: false })
 }
 /* SSR 首帧就渲染好正文/试看，和付费阅读页同一口径 */
 await Promise.all([
@@ -63,7 +64,7 @@ useHead({
 </script>
 
 <template>
-  <main id="top" class="kb pd" :data-theme="theme">
+  <main id="top" class="kb pd tech-read" :data-theme="theme">
     <div class="kb__grain" aria-hidden="true"></div>
 
     <header class="kb-hero pd-hero">

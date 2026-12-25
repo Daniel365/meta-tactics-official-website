@@ -102,6 +102,16 @@ async function renderPreview() {
 await Promise.all([renderBody(), renderPreview()])
 watch([post, paidFull], async () => { await Promise.all([renderBody(), renderPreview()]) })
 
+/* 在线支付档位：整部合集 / 只看这一篇，价格只展示、后端建单时核价 */
+const checkoutOptions = computed(() => {
+  const opts: { kind: 'collection' | 'post'; id: number; label: string; priceFen: number }[] = []
+  if (post.value?.paywall?.collection && coll.value)
+    opts.push({ kind: 'collection', id: coll.value.id, label: '整部专题', priceFen: post.value.paywall.collection.price })
+  if (post.value?.paywall?.postPrice && current.value)
+    opts.push({ kind: 'post', id: current.value.id, label: '只看这一篇', priceFen: post.value.paywall.postPrice })
+  return opts
+})
+
 /* 登录凭证回来后重新取一次详情，让付费墙即时消失 */
 async function onUnlocked() {
   await Promise.all([refreshPost(), refreshPaid()])
@@ -267,8 +277,10 @@ useHead({
                 </li>
               </ul>
 
+              <!-- 在线支付：渠道未开通时组件不渲染，保持下方手工凭证通道 -->
+              <PaidCheckout :options="checkoutOptions" @unlocked="onUnlocked" />
               <PaidLogin @unlocked="onUnlocked" />
-              <p class="pd-wall__note">购买后凭凭证进入；已有凭证直接输入即可。</p>
+              <p class="pd-wall__note">在线支付后自动解锁；购买后凭凭证进入，已有凭证直接输入即可。</p>
             </div>
           </div>
         </template>

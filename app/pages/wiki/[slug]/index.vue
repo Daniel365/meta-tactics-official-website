@@ -12,6 +12,12 @@ import { groupChaptersBySeries, type TocChapter } from '~/utils/contentGroups'
 const route = useRoute()
 const slug = route.params.slug as string
 
+/* 知识库不展示知光共创（2026-12-25）：旧链接跳知识付费合集，数据不删 */
+const WIKI_HIDDEN_SLUGS = new Set(['zhiguang', 'sop-199', 'operator-plan', 'traffic-basics', 'redbook-series', 'private-domain-manual', 'private-domain-camp', 'redbook-traffic'])
+if (WIKI_HIDDEN_SLUGS.has(slug)) {
+  await navigateTo('/paid/zhiguang', { redirectCode: 302 })
+}
+
 const { data: coll } = await useFetch<any>(
   () => `/api/collections/${encodeURIComponent(slug)}`,
   { key: `collection-${slug}`, default: () => null },

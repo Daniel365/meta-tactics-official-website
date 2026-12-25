@@ -235,22 +235,33 @@ export const CONFIG_DEFS: ConfigDef[] = [
   },
   {
     key: 'payment.wechat.enabled', group: 'payment', label: '微信支付开关', type: 'boolean',
-    description: '默认关。官网独立商户号/AppID 与回调域名齐备、且 PAY4 适配器接入后再开；未开时收银台不展示、不假下单。',
+    description: '默认关。官网独立商户号/AppID、平台公钥与回调地址全部齐备后再开；未开或缺项时收银台不展示、不假下单。',
     defaultValue: false,
   },
   { key: 'payment.wechat.app_id', group: 'payment', label: '微信 AppID', type: 'string', description: '官网商户绑定的 AppID。', defaultValue: '', allowEmpty: true, maxLength: 100 },
   { key: 'payment.wechat.mch_id', group: 'payment', label: '微信商户号', type: 'string', description: '官网独立商户号。', defaultValue: '', allowEmpty: true, maxLength: 100 },
   { key: 'payment.wechat.api_v3_key', group: 'payment', label: '微信 APIv3 密钥', type: 'secret', description: '回调解密密钥，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 500 },
   { key: 'payment.wechat.private_key', group: 'payment', label: '微信商户私钥', type: 'secret', description: '商户 API 私钥 PEM，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
-  { key: 'payment.wechat.cert_serial', group: 'payment', label: '微信证书序列号', type: 'string', description: '商户 API 证书序列号。', defaultValue: '', allowEmpty: true, maxLength: 200 },
+  { key: 'payment.wechat.cert_serial', group: 'payment', label: '微信证书序列号', type: 'string', description: '商户 API 证书序列号（请求签名 serial_no）。', defaultValue: '', allowEmpty: true, maxLength: 200 },
+  { key: 'payment.wechat.platform_public_key', group: 'payment', label: '微信支付平台公钥', type: 'secret', description: '微信支付公钥 PEM（回调与应答验签用，新商户「微信支付公钥」模式）。缺它渠道不算可用。加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
+  { key: 'payment.wechat.platform_serial', group: 'payment', label: '微信平台公钥 ID（可选）', type: 'string', description: '填了则回调 Wechatpay-Serial 必须与它一致才履约；不填只验签。', defaultValue: '', allowEmpty: true, maxLength: 200 },
+  { key: 'payment.wechat.notify_url', group: 'payment', label: '微信回调地址 notify_url', type: 'url', description: '公网 HTTPS 地址，指向本站 /api/paid/notify/wechat（例：https://你的域名/api/paid/notify/wechat）。缺它渠道不算可用。', defaultValue: '', allowEmpty: true, maxLength: 500, placeholder: 'https://example.com/api/paid/notify/wechat' },
   {
     key: 'payment.alipay.enabled', group: 'payment', label: '支付宝开关', type: 'boolean',
-    description: '默认关。官网独立支付宝应用与回调域名齐备、且 PAY4 适配器接入后再开；未开时收银台不展示、不假下单。',
+    description: '默认关。官网独立支付宝应用与回调地址全部齐备后再开；未开或缺项时收银台不展示、不假下单。',
     defaultValue: false,
   },
   { key: 'payment.alipay.app_id', group: 'payment', label: '支付宝 AppID', type: 'string', description: '官网独立支付宝应用 AppID。', defaultValue: '', allowEmpty: true, maxLength: 100 },
   { key: 'payment.alipay.private_key', group: 'payment', label: '支付宝应用私钥', type: 'secret', description: '应用私钥，加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
   { key: 'payment.alipay.public_key', group: 'payment', label: '支付宝公钥', type: 'secret', description: '支付宝公钥（验签用），加密落库、脱敏回显。', defaultValue: '', allowEmpty: true, maxLength: 8000 },
+  { key: 'payment.alipay.notify_url', group: 'payment', label: '支付宝回调地址 notify_url', type: 'url', description: '公网可达地址，指向本站 /api/paid/notify/alipay（例：https://你的域名/api/paid/notify/alipay）。缺它渠道不算可用。', defaultValue: '', allowEmpty: true, maxLength: 500, placeholder: 'https://example.com/api/paid/notify/alipay' },
+  { key: 'payment.alipay.return_url', group: 'payment', label: '支付宝同步跳回地址 return_url', type: 'url', description: '支付完成跳回的站点地址（例：https://你的域名/paid）。收银台会按当前付费页路径拼跳回地址，域名取这里；跳转不作履约依据。', defaultValue: '', allowEmpty: true, maxLength: 500, placeholder: 'https://example.com/paid' },
+  { key: 'payment.alipay.seller_id', group: 'payment', label: '支付宝卖家 ID（可选）', type: 'string', description: '填了则回调 seller_id 必须与它一致才履约；不填只验签与 app_id。', defaultValue: '', allowEmpty: true, maxLength: 100 },
+  {
+    key: 'payment.alipay.sandbox', group: 'payment', label: '支付宝沙箱网关', type: 'boolean',
+    description: '开 = 走支付宝沙箱网关联调（须配沙箱应用参数）；正式收款保持关。',
+    defaultValue: false,
+  },
 ]
 
 const DEF_BY_KEY = new Map(CONFIG_DEFS.map((d) => [d.key, d]))

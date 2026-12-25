@@ -34,7 +34,7 @@ function yuan(cents: number) {
 const { theme, setTheme } = useSiteTheme()
 useHead({
   title: '知识付费',
-  meta: [{ name: 'description', content: '付费专题：知光共创、流量操盘。点进专题可试看开头，解锁后读全文。' }],
+  meta: [{ name: 'description', content: '付费专题可试看开头，解锁后读全文。' }], 
 })
 </script>
 
