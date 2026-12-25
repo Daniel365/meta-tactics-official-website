@@ -17,6 +17,7 @@ const { hasTech } = useHasTechContent()
         <a class="nav__link" href="/">主页</a>
         <a class="nav__link" href="/wiki">知识库</a>
         <a v-if="hasTech" class="nav__link" href="/tech">技术分享</a>
+        <a class="nav__link" href="/paid">知识付费</a>
       </nav>
       <div class="nav__actions">
         <a class="btn btn--primary" href="/#contact">联系我</a>

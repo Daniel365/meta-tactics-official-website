@@ -3,7 +3,7 @@ const appConfig = useAppConfig()
 const { data: profile } = await useProfile()
 const route = useRoute()
 // 首页 / 知识库书架 / 阅读页都是沉浸式页面：不挂站点导航与页脚
-const immersive = computed(() => route.path === '/' || route.path.startsWith('/wiki') || route.path.startsWith('/books') || route.path.startsWith('/tech'))
+const immersive = computed(() => route.path === '/' || route.path === '/paid' || route.path.startsWith('/wiki') || route.path.startsWith('/books') || route.path.startsWith('/tech'))
 /* 章程 v5 P7：技术分享有内容才进页脚导航 */
 const { hasTech } = useHasTechContent()
 const chrome = computed(() => !route.path.startsWith('/admin') && !immersive.value)
@@ -72,7 +72,7 @@ useHead({
               <a class="nav__logo" href="/">{{ profile?.nameEn ?? appConfig.brand.name }}</a>
               <p class="footer__lede">{{ appConfig.brand.tagline }}。</p>
             </div>
-            <div class="span-2 footer__col"><h3>内容</h3><ul><li><a href="/wiki">知识库</a></li><li v-if="hasTech"><a href="/tech">技术分享</a></li></ul></div>
+            <div class="span-2 footer__col"><h3>内容</h3><ul><li><a href="/wiki">知识库</a></li><li v-if="hasTech"><a href="/tech">技术分享</a></li><li><a href="/paid">知识付费</a></li></ul></div>
             <div class="span-2 footer__col"><h3>关于</h3><ul><li><a href="/">个人主页</a></li><li><a href="/admin">后台</a></li></ul></div>
             <div class="span-2 footer__col"><h3>联系</h3><ul><li><a href="/#contact">名片</a></li><li><a href="/#contact">联系方式</a></li></ul></div>
           </div>

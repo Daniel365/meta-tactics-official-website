@@ -71,6 +71,7 @@ useHead({
         <span>
           <NuxtLink to="/" class="kb-back">← 回到名片</NuxtLink>
           <NuxtLink to="/wiki" class="kb-back" style="margin-left: 18px">知识库 →</NuxtLink>
+          <NuxtLink to="/paid" class="kb-back" style="margin-left: 18px">知识付费 →</NuxtLink>
         </span>
         <div class="kb-hero__tools">
           <span class="kb-hero__count">{{ posts.length }} 篇</span>

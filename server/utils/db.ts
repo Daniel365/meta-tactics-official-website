@@ -127,12 +127,40 @@ function seedModules(db: DatabaseSync) {
   if (has.n > 0) return
   const rows = [
     ['wiki', '知识库', '体系化专题，按书分卷，持续更新。', '/wiki', 'live', 1],
-    ['blog', '技术分享', '实战复盘与技术笔记。', '/blog', 'soon', 2],
+    ['blog', '技术分享', '实战复盘与技术笔记。', '/tech', 'live', 2],
     ['products', '产品孵化', '在营 / 内测 / 预告，状态透明。', '/products', 'soon', 3],
-    ['courses', '知识付费', '跨境 / 自媒体 / 流量三套实战课。', '/courses', 'soon', 4],
+    ['courses', '知识付费', '知光共创 / 流量操盘，付费专题可试看。', '/paid', 'live', 4],
   ]
   const stmt = db.prepare('INSERT INTO modules(key, title, subtitle, href, status, sort) VALUES(?, ?, ?, ?, ?, ?)')
   for (const r of rows) stmt.run(...r)
+}
+
+/**
+ * 老库一次性修正：技术分享 / 知识付费早已上线（/tech、/paid），
+ * 首页入口却还停在旧种子 /blog、/courses + soon，点进去只弹「筹备中」。
+ * 只跑一次并落标记，之后后台把入口改回 soon/hidden 不会被启动迁移顶掉。
+ */
+function fixModulesOnce(db: DatabaseSync) {
+  const done = db.prepare("SELECT value FROM settings WHERE key = 'modules_live_v1'").get()
+  if (done) return
+  db.exec('BEGIN')
+  try {
+    db.prepare(
+      "UPDATE modules SET href = '/tech', status = 'live', updated_at = datetime('now') WHERE key = 'blog' AND (href = '/blog' OR status = 'soon')",
+    ).run()
+    db.prepare(
+      `UPDATE modules SET href = '/paid', status = 'live',
+         subtitle = CASE WHEN subtitle = '跨境 / 自媒体 / 流量三套实战课。'
+           THEN '知光共创 / 流量操盘，付费专题可试看。' ELSE subtitle END,
+         updated_at = datetime('now')
+       WHERE key = 'courses' AND (href = '/courses' OR status = 'soon')`,
+    ).run()
+    db.prepare("INSERT INTO settings(key, value) VALUES('modules_live_v1', datetime('now'))").run()
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
 }
 
 /** 旧库升级：把 chapters.blocks 拍成 md，modules.summary 改名 subtitle。可重复执行。 */
@@ -282,6 +310,7 @@ function openDb(): DatabaseSync {
   migrate(db)
   seedSettings(db)
   seedModules(db)
+  fixModulesOnce(db)
   const n = db.prepare('SELECT COUNT(*) AS n FROM books').get() as { n: number }
   if (n.n === 0) importBooks(db)
   reseedIfOutdated(db)

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { useDb } from './db'
+import { seedTechPosts } from './tech-seed'
 
 /**
  * 内容架构 v5：collections → series → posts 三级收总知识库 / 技术分享 / 知识付费 / 课程。
@@ -132,6 +133,7 @@ CREATE INDEX IF NOT EXISTS idx_publications_post ON publications(post_id);
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_posts_series ON posts(series_id, sort)')
   backfillSeries(db)
+  seedTechPosts(db)
 }
 
 /**

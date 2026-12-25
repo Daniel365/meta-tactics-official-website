@@ -10,6 +10,7 @@ type RadarDigest = {
   status: Record<string, string>
 }
 
+const toast = useToast()
 const { data: profile } = await useProfile()
 const { data: modules } = await useModules()
 const { data: radar } = await useFetch<{ items: RadarItem[]; meta: RadarMeta | null; digest: RadarDigest | null }>('/api/trends', {
