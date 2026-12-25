@@ -25,6 +25,8 @@ import { Toaster } from 'vue-sonner'
 </template>
 
 <style>
+/* 提示顶部居中（position 已定），层级高于弹窗/抽屉 */
+[data-sonner-toaster] { z-index: 200 !important; }
 .site-toast [data-icon] { color: #ff4d2e; }
 .site-toast [data-title] { font-family: var(--font-text); font-size: 14px; font-weight: 500; }
 .site-toast [data-description] { color: #8e99a8; font-size: 12.5px; line-height: 1.6; }
