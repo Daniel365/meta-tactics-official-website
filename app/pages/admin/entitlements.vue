@@ -83,7 +83,7 @@ async function reloadAll() { await Promise.all([refreshEnt(), refreshOrders(), r
       </Badge>
       <Badge variant="secondary">手工通道：{{ channels.manual.enabled ? '开' : '关' }}</Badge>
       <Badge variant="secondary">事件密钥：{{ channels.eventSecretConfigured ? '已配置' : '未配置（事件入口拒绝履约）' }}</Badge>
-      <span class="ep-channels__hint">渠道与商户参数在「配置中心 · 支付」维护。</span>
+      <span class="ep-channels__hint">渠道与商户参数在「支付配置页」维护。</span>
     </div>
 
     <section class="ep-card">

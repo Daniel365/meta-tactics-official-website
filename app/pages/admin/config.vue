@@ -97,6 +97,19 @@ async function resetItem(item: ConfigItem) {
   }
 }
 
+/* 一级分类 → 二级分组（支付已独立到 /admin/payment，这里只留入口） */
+const CATEGORIES = [
+  { label: '内容与采集', groups: ['content'] },
+  { label: '系统运行', groups: ['scheduler', '__bootstrap', '__audit'] },
+  { label: '安全与通知', groups: ['auth', 'mail'] },
+]
+const selectedGroup = ref('content')
+const visibleGroups = computed(() => (data.value?.groups ?? []).filter((g) => g.id !== 'payment'))
+function groupLabel(id: string) {
+  if (id === '__bootstrap') return '引导项（.env）'
+  if (id === '__audit') return '变更审计'
+  return visibleGroups.value.find((g) => g.id === id)?.label ?? id
+}
 const SOURCE_CLS: Record<string, string> = { db: 'is-db', env: 'is-env', default: 'is-default' }
 useHead({ title: '后台 · 配置中心' })
 </script>
@@ -139,7 +152,18 @@ useHead({ title: '后台 · 配置中心' })
       敏感项加密已就绪（主密钥来源 {{ data.encryption.sourceEnv }}，只显示来源、永不回显值）。
     </p>
 
-    <section v-for="group in data?.groups ?? []" :key="group.id" class="cfg-card">
+
+    <div class="cfg-layout">
+      <nav class="cfg-nav" aria-label="配置分类">
+        <template v-for="cat in CATEGORIES" :key="cat.label">
+          <p class="cfg-nav__label">{{ cat.label }}</p>
+          <button v-for="gid in cat.groups" :key="gid" type="button" class="cfg-nav__item" :class="{ 'is-active': selectedGroup === gid }" @click="selectedGroup = gid">{{ groupLabel(gid) }}</button>
+        </template>
+        <p class="cfg-nav__label">支付</p>
+        <NuxtLink to="/admin/payment" class="cfg-nav__item">支付配置（独立页）→</NuxtLink>
+      </nav>
+      <div class="cfg-main">
+    <section v-for="group in visibleGroups" v-show="selectedGroup === group.id" :key="group.id" class="cfg-card">
       <header class="cfg-card__head">
         <h2>{{ group.label }}</h2>
         <p>{{ group.description }}</p>
@@ -201,7 +225,7 @@ useHead({ title: '后台 · 配置中心' })
       </div>
     </section>
 
-    <section class="cfg-card">
+    <section v-show="selectedGroup === '__bootstrap'" class="cfg-card">
       <header class="cfg-card__head">
         <h2>引导项（.env，只读）</h2>
         <p>端口、数据库、加密主密钥、初始管理员应急口令只能在 .env 维护，改动需重启；这里只明示状态，密钥永不回显。</p>
@@ -218,7 +242,7 @@ useHead({ title: '后台 · 配置中心' })
       </div>
     </section>
 
-    <section class="cfg-card">
+    <section v-show="selectedGroup === '__audit'" class="cfg-card">
       <header class="cfg-card__head">
         <h2>变更审计</h2>
         <p>最近 50 条配置变更，敏感项只记录脱敏值。</p>
@@ -233,10 +257,21 @@ useHead({ title: '后台 · 配置中心' })
         </li>
       </ul>
     </section>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.cfg-layout { display: grid; grid-template-columns: 200px minmax(0,1fr); gap: 20px; align-items: start; }
+.cfg-nav { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 2px; padding: 14px; border: 1px solid var(--adm-line5, #232a35); border-radius: 14px; background: var(--adm-surface, #0d1015); }
+.cfg-nav__label { margin: 12px 8px 6px; font: 500 10px/1 var(--font-mono); letter-spacing: 2px; color: var(--adm-ink-dim4, #5c6572); }
+.cfg-nav__label:first-child { margin-top: 0; }
+.cfg-nav__item { display: block; padding: 8px; border: 0; border-radius: 8px; background: none; color: var(--adm-ink-muted, #a3adbb); font-size: 13.5px; text-align: left; text-decoration: none; cursor: pointer; }
+.cfg-nav__item:hover { background: rgba(255,255,255,.04); }
+.cfg-nav__item.is-active { background: rgba(255,77,46,.1); color: var(--adm-ink, #ebf0f5); }
+.cfg-main { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+@media (max-width: 900px) { .cfg-layout { grid-template-columns: 1fr; } .cfg-nav { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; } }
 .cfg { display: flex; flex-direction: column; gap: 22px; font-size: 14px; line-height: 1.6; }
 .cfg-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 .cfg-label { margin: 0 0 8px; font: 500 10px/1 var(--font-mono); letter-spacing: 2px; color: var(--adm-accent, #ff4d2e); text-transform: uppercase; }

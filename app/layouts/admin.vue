@@ -33,18 +33,26 @@ onMounted(() => {
 })
 onBeforeUnmount(() => rt.disconnect())
 
-const nav = [
-  { to: '/admin/profile', label: '个人名片', hint: '首页', icon: IdCard },
-  { to: '/admin/modules', label: '首页入口', hint: 'CRUD', icon: LayoutGrid },
-  { to: '/admin/wiki', label: '知识库', hint: '专题 / 章节', icon: BookOpen },
-  { to: '/admin/series', label: '系列管理', hint: '合集 / 系列', icon: Layers },
-  { to: '/admin/entitlements', label: '权益与支付', hint: '订单 / 退款', icon: CreditCard },
-  { to: '/admin/trends', label: '内容来源', hint: 'AIHOT · 雷达', icon: Radar },
-  { to: '/admin/tasks', label: '定时任务', hint: '调度中心', icon: CalendarClock },
-  { to: '/admin/plugins', label: '插件', hint: '辅助管理', icon: Puzzle },
-  { to: '/admin/assistant', label: '管理助手', hint: '巡检研判', icon: Bot },
-  { to: '/admin/config', label: '配置中心', hint: 'CONFIG', icon: Settings2 },
+const navGroups = [
+  { label: '内容', items: [
+    { to: '/admin/profile', label: '个人名片', hint: '首页', icon: IdCard },
+    { to: '/admin/modules', label: '首页入口', hint: 'CRUD', icon: LayoutGrid },
+    { to: '/admin/wiki', label: '知识库', hint: '专题 / 章节', icon: BookOpen },
+    { to: '/admin/series', label: '系列管理', hint: '合集 / 系列', icon: Layers },
+    { to: '/admin/trends', label: '内容来源', hint: 'AIHOT · 雷达', icon: Radar },
+  ] },
+  { label: '运营', items: [
+    { to: '/admin/entitlements', label: '权益与订单', hint: '订单 / 退款', icon: CreditCard },
+    { to: '/admin/payment', label: '支付配置', hint: '渠道 / JSON', icon: CreditCard },
+  ] },
+  { label: '系统', items: [
+    { to: '/admin/tasks', label: '定时任务', hint: '调度中心', icon: CalendarClock },
+    { to: '/admin/plugins', label: '插件', hint: '辅助管理', icon: Puzzle },
+    { to: '/admin/assistant', label: '管理助手', hint: '巡检研判', icon: Bot },
+    { to: '/admin/config', label: '配置中心', hint: 'CONFIG', icon: Settings2 },
+  ] },
 ]
+const nav = navGroups.flatMap((g) => g.items)
 
 const isActive = (to: string) => route.path === to || route.path.startsWith(`${to}/`)
 
@@ -87,9 +95,10 @@ async function logout() {
       </div>
 
       <nav class="adm-nav" aria-label="后台导航">
-        <p class="adm-nav__label">内容</p>
+        <template v-for="group in navGroups" :key="group.label">
+        <p class="adm-nav__label">{{ group.label }}</p>
         <NuxtLink
-          v-for="item in nav"
+          v-for="item in group.items"
           :key="item.to"
           :to="item.to"
           class="adm-nav__link"
@@ -99,6 +108,7 @@ async function logout() {
           <span class="adm-nav__text">{{ item.label }}</span>
           <span class="adm-nav__hint">{{ item.hint }}</span>
         </NuxtLink>
+        </template>
       </nav>
 
       <div class="adm-side__foot">
