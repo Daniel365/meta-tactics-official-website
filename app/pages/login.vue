@@ -24,7 +24,7 @@ onMounted(async () => {
 async function submit() {
   busy.value = true; error.value = ''
   try {
-    if (mode.value === 'password') await $fetch('/api/auth/login', { method: 'POST', body: { email: email.value, password: password.value } })
+    if (mode.value === 'password') await $fetch('/api/auth/login-or-register', { method: 'POST', body: { email: email.value, password: password.value } })
     else await $fetch('/api/auth/email-code/verify', { method: 'POST', body: { email: email.value, code: code.value } })
     track({ event_type: 'auth_success', entry_source: String(route.query.entry_source || 'login_page') }); flush()
     await refresh()
@@ -41,18 +41,17 @@ async function sendCode() {
 </script>
 <template>
   <main class="auth-page"><section class="auth-card">
-    <h1>登录元弈</h1><p class="auth-sub">访客收藏与阅读进度会在登录后自动合并，已购内容归到你的账号。</p>
+    <h1>登录元弈</h1><p class="auth-sub">登录即注册：没注册过的邮箱会自动创建账号，访客收藏与阅读进度随之合并，已购内容归到你的账号。</p>
     <form class="auth-form" @submit.prevent="submit">
       <label>邮箱 *<input v-model="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
-      <label v-if="mode === 'password'">密码 *<input v-model="password" type="password" required autocomplete="current-password"></label>
+      <label v-if="mode === 'password'">密码 *<input v-model="password" type="password" required minlength="8" autocomplete="current-password" placeholder="至少 8 位"></label>
       <label v-else>邮箱验证码 *<input v-model="code" inputmode="numeric" required autocomplete="one-time-code"></label>
       <p v-if="error" class="auth-error">{{ error }}</p><p v-if="notice" class="auth-ok">{{ notice }}</p>
-      <button class="auth-btn" :disabled="busy">{{ busy ? '处理中…' : '登录' }}</button>
+      <button class="auth-btn" :disabled="busy">{{ busy ? '处理中…' : mode === 'password' ? '登录 / 注册' : '登录' }}</button>
       <button v-if="mode === 'code'" type="button" class="auth-btn" :disabled="busy" @click="sendCode">发送验证码</button>
     </form>
     <div class="auth-links">
       <button type="button" @click="mode = mode === 'password' ? 'code' : 'password'">{{ mode === 'password' ? '邮箱验证码登录' : '密码登录' }}</button>
-      <NuxtLink :to="`/register?redirect=${encodeURIComponent(redirect)}`">注册</NuxtLink>
       <NuxtLink to="/forgot-password">忘记密码</NuxtLink>
     </div>
   </section></main>

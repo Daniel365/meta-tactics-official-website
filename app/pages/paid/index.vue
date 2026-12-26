@@ -52,6 +52,7 @@ useSeo({
         </span>
         <div class="kb-hero__tools">
           <span class="kb-hero__count">{{ paid.length }} 个付费专题 · {{ totalPosts }} 篇</span>
+          <AuthEntry entry_source="paid_header" />
           <ThemeTaiji :theme="theme" @update:theme="setTheme" />
         </div>
       </div>

@@ -13,8 +13,18 @@ import {
 
 const route = useRoute()
 const { isUser, refresh: refreshIdentity } = useIdentity()
+const { openAuthDialog } = useAuthDialog()
 const PENDING_INTENT_KEY = 'official_pending_checkout_intent'
 let socket: Socket | null = null
+
+function connectSocket() {
+  if (socket) return
+  // Socket 优先：收到订单变更只触发查单确认，轮询兜底在 CashierHost 内
+  socket = io('/user', { path: '/socket.io', transports: ['polling', 'websocket'] })
+  socket.on('payment.order_updated', (payload: any) => {
+    window.dispatchEvent(new CustomEvent('meta:payment-order-updated', { detail: payload }))
+  })
+}
 
 const adapter: CashierAdapter = {
   quote: (intent, idempotency_key) => $fetch('/api/paid/checkout/quote', {
@@ -42,20 +52,15 @@ const adapter: CashierAdapter = {
       body: { contract_version: CONTRACT_VERSION, mock_confirm_token, idempotency_key },
     },
   ),
-  ensure_login: async (intent?: CashierIntent) => {
+  ensure_login: async (_intent?: CashierIntent) => {
     await refreshIdentity()
     if (isUser.value) return true
-    // 访客点购买先登录，登录后回原入口再打开（意图暂存不含 entry_token）
-    try {
-      if (intent) {
-        const { entry_token: _ignored, ...rest } = intent as any
-        sessionStorage.setItem(PENDING_INTENT_KEY, JSON.stringify({
-          intent: rest, return_path: route.fullPath,
-        }))
-      }
-    } catch { /* ignore */ }
-    await navigateTo(`/login?redirect=${encodeURIComponent(route.fullPath)}`)
-    return false
+    // 访客点购买唤起同一登录弹窗（登录即注册），成功后原地继续收银台，不跳页
+    const ok = await openAuthDialog({ entry_source: 'cashier' })
+    if (!ok) return false
+    await refreshIdentity()
+    if (isUser.value) connectSocket()
+    return isUser.value
   },
   on_paid: async () => {
     await refreshNuxtData()
@@ -65,12 +70,8 @@ const adapter: CashierAdapter = {
 onMounted(async () => {
   await refreshIdentity()
   if (isUser.value) {
-    // Socket 优先：收到订单变更只触发查单确认，轮询兜底在 CashierHost 内
-    socket = io('/user', { path: '/socket.io', transports: ['polling', 'websocket'] })
-    socket.on('payment.order_updated', (payload: any) => {
-      window.dispatchEvent(new CustomEvent('meta:payment-order-updated', { detail: payload }))
-    })
-    // 登录回原入口：自动打开收银台
+    connectSocket()
+    // 旧版跳登录页暂存的购买意图：登录回原入口自动打开收银台（兼容存量）
     try {
       const raw = sessionStorage.getItem(PENDING_INTENT_KEY)
       if (raw) {

@@ -55,6 +55,9 @@ useHead({
     <SiteHeader v-if="chrome" />
     <AppToaster />
     <OfficialCashierHost v-if="!route.path.startsWith('/admin')" />
+    <ClientOnly v-if="!route.path.startsWith('/admin')">
+      <AuthDialog />
+    </ClientOnly>
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>

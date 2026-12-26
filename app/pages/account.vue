@@ -7,8 +7,19 @@ const ORDER_STATUS_LABELS: Record<string, string> = {
 }
 function yuan(fen: number) { return `¥${(fen / 100).toFixed(2)}` }
 const { subject, refresh, logout, isUser } = useIdentity()
+const { openAuthDialog } = useAuthDialog()
 await refresh()
-if (!isUser.value) await navigateTo('/login?redirect=/account')
+if (!isUser.value) {
+  if (import.meta.client) {
+    // 未登录唤起同一登录弹窗，成功后回账号页；取消则留在首页
+    void openAuthDialog({ entry_source: 'account' }).then(async (ok) => {
+      if (ok) await navigateTo('/account')
+    })
+    await navigateTo('/')
+  } else {
+    await navigateTo('/login?redirect=/account')
+  }
+}
 const { data: library } = await useFetch<any>('/api/account/library', { default: () => ({ entitlements: [] }) })
 const { data: orders } = await useFetch<any>('/api/account/orders', { default: () => ({ orders: [] }) })
 const { data: bookmarks } = await useFetch<any>('/api/account/bookmarks', { default: () => ({ bookmarks: [] }) })

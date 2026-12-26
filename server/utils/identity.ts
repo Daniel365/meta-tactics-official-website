@@ -347,23 +347,72 @@ export async function registerUser(event: H3Event, body: any) {
   return publicUser(findUserByEmail(email))
 }
 
+function passwordIdentity(userId: number) {
+  return useDb().prepare("SELECT credential_hash FROM user_identities WHERE user_id = ? AND provider = 'email_password'").get(userId) as any
+}
+
+/** 已注册用户的密码校验：错误明示（停用 / 未设密码 / 密码错误），不给模糊报错。 */
+function assertPasswordLogin(user: any, password: string) {
+  if (user.status !== 'active') throw createError({ statusCode: 403, message: '账号已停用，请联系站长处理' })
+  const identity = passwordIdentity(user.id)
+  if (!identity?.credential_hash) {
+    throw createError({ statusCode: 409, message: '该邮箱已注册但未设置密码，请用邮箱验证码登录，或通过忘记密码设置密码' })
+  }
+  if (!verifyPassword(password, identity.credential_hash)) {
+    throw createError({ statusCode: 401, message: '密码错误，请重试或找回密码' })
+  }
+}
+
 export function loginUser(event: H3Event, body: any) {
   ensureIdentitySchema()
   const email = normalizeEmail(body?.email)
   const password = String(body?.password ?? '')
   rateLimit(`login:${clientIpHash(event)}:${email}`, 20, 15)
   const user = findUserByEmail(email)
-  const identity = user
-    ? useDb().prepare("SELECT credential_hash FROM user_identities WHERE user_id = ? AND provider = 'email_password'").get(user.id) as any
-    : null
-  if (!user || user.status !== 'active' || !identity || !verifyPassword(password, identity.credential_hash)) {
-    throw createError({ statusCode: 401, message: '邮箱或密码不正确' })
-  }
+  if (!user) throw createError({ statusCode: 401, message: '该邮箱尚未注册' })
+  assertPasswordLogin(user, password)
   mergeGuestIntoUser(event, user.id)
   issueUserSession(event, user.id)
   if (user.email_verified_at) claimLegacyEntitlements(user.id, user.email)
   auditIdentity('user', user.id, 'login')
   return publicUser(user)
+}
+
+/**
+ * 登录即注册（参考元弈梦媒邮箱登录）：邮箱没注册过就自动建号并登录，
+ * 已注册走密码校验。成功后合并访客收藏/进度/分析，换发正式会话。
+ * 防暴力破解/批量注册：同 IP+邮箱 15 分钟 20 次、同 IP 15 分钟 60 次双桶限流。
+ */
+export async function loginOrRegisterUser(event: H3Event, body: any) {
+  ensureIdentitySchema()
+  const email = normalizeEmail(body?.email)
+  const password = String(body?.password ?? '')
+  const display_name = String(body?.display_name ?? '').trim().slice(0, 60)
+  if (!validEmail(email)) throw createError({ statusCode: 400, message: '邮箱格式不正确' })
+  if (password.length < 8) throw createError({ statusCode: 400, message: '密码至少 8 位' })
+  const ip_hash = clientIpHash(event)
+  rateLimit(`login-or-register:${ip_hash}:${email}`, 20, 15)
+  rateLimit(`login-or-register-ip:${ip_hash}`, 60, 15)
+  const existing = findUserByEmail(email)
+  if (existing) {
+    assertPasswordLogin(existing, password)
+    const merged = mergeGuestIntoUser(event, existing.id)
+    issueUserSession(event, existing.id)
+    if (existing.email_verified_at) claimLegacyEntitlements(existing.id, existing.email)
+    auditIdentity('user', existing.id, 'login', 'login_or_register')
+    return { user: publicUser(existing), is_new_user: false, guest_merged: merged.merged }
+  }
+  if (!cfgFlag('identity.registration_enabled', true)) throw createError({ statusCode: 403, message: '注册暂未开放' })
+  const db = useDb()
+  const r = db.prepare('INSERT INTO users(email, display_name) VALUES(?, ?)').run(email, display_name)
+  const userId = Number(r.lastInsertRowid)
+  db.prepare('INSERT INTO user_identities(user_id, provider, provider_subject, credential_hash) VALUES(?, ?, ?, ?)')
+    .run(userId, 'email_password', email, hashPassword(password))
+  const merged = mergeGuestIntoUser(event, userId)
+  issueUserSession(event, userId)
+  await sendAuthToken(event, email, 'verify_email').catch(() => null)
+  auditIdentity('user', userId, 'registered', 'login_or_register')
+  return { user: publicUser(findUserByEmail(email)), is_new_user: true, guest_merged: merged.merged }
 }
 
 export function logoutUser(event: H3Event) {
@@ -439,6 +488,7 @@ export function loginWithEmailCode(event: H3Event, body: any) {
     useDb().prepare("UPDATE users SET email_verified_at = datetime('now') WHERE id = ?").run(user.id)
     user.email_verified_at = nowIso()
   }
+  if (user.status && user.status !== 'active') throw createError({ statusCode: 403, message: '账号已停用，请联系站长处理' })
   mergeGuestIntoUser(event, user.id)
   issueUserSession(event, user.id)
   claimLegacyEntitlements(user.id, email)
