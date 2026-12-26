@@ -23,11 +23,23 @@ export function accountOrders(event: H3Event) {
   const user = requireUser(event)
   const exists = useDb().prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pay_orders'").get()
   if (!exists) return { orders: [] }
-  const orders = useDb().prepare(
-    `SELECT biz_order_no, channel, status, subject, amount_fen, collection_id, post_id,
-       intent_type, entry_source, presentation, created_at, paid_at, expires_at
+  const orders = (useDb().prepare(
+    `SELECT biz_order_no, payment_no, channel, status, subject, amount_fen, paid_amount_fen,
+       collection_id, post_id, intent_type, entry_source, acquisition_source,
+       checkout_kind_snapshot AS checkout_kind, presentation, fulfillment_status,
+       created_at, paid_at, expires_at
      FROM pay_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 100`,
-  ).all(user.id)
+  ).all(user.id) as any[]).map((o) => ({
+    ...o,
+    status: o.status === 'failed' ? 'closed' : o.status,
+    checkout_kind: o.channel === 'mock' ? 'mock'
+      : o.checkout_kind === 'native_qr' ? 'wechat_native'
+        : o.checkout_kind === 'official_payment' ? 'alipay_page'
+          : o.checkout_kind === 'face_to_face' ? 'alipay_face_to_face' : o.checkout_kind,
+    presentation: o.presentation === 'qr' ? 'qr_code' : o.presentation,
+    is_mock: o.channel === 'mock',
+    currency: 'CNY',
+  }))
   return { orders }
 }
 

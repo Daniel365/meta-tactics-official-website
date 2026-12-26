@@ -280,6 +280,16 @@ export const CONFIG_DEFS: ConfigDef[] = [
     description: '事件明细保留天数，过期后只留日聚合与画像摘要。', defaultValue: 180, min: 7, max: 730, integer: true,
   },
   {
+    key: 'cashier_enabled', group: 'payment', label: '启用统一收银台', type: 'boolean',
+    description: '新统一收银台入口开关：关闭只回退入口，不关回调、查单与退款。',
+    defaultValue: true, env: 'CASHIER_ENABLED',
+  },
+  {
+    key: 'payment_mock_enabled', group: 'payment', label: '模拟支付（仅非生产）', type: 'boolean',
+    description: '三项目统一模拟支付：仅非生产环境开放，生产环境强制关闭且报价不下发；模拟订单明示、不计真实收入，履约真开通方便验收。',
+    defaultValue: true, env: 'PAYMENT_MOCK_ENABLED',
+  },
+  {
     key: 'payment_enabled', group: 'payment', label: '启用真实支付', type: 'boolean',
     description: '真实渠道新建订单的总开关：开启后仍须渠道自身启用、商户参数齐备且结算方式已接通才能下单；关闭只挡真实渠道新单，不影响手工开通、已建订单的事件履约与退款。首次升级时按现有渠道状态自动回填，不改变原有可用性。',
     defaultValue: false, env: 'PAYMENT_ENABLED',
@@ -718,6 +728,11 @@ export function updateConfig(values: Record<string, unknown>, actor: string): { 
       throw createError({ statusCode: 400, message: String(e?.message ?? e) })
     }
   }
+  // 模拟支付生产强制关：后台保存/JSON 导入打开必须拒绝（环境判定 fail-closed）
+  const mockPlan = plans.find((p) => p.def.key === 'payment_mock_enabled' && p.kind === 'set' && p.value === true)
+  const nodeEnv = String(process.env.NODE_ENV ?? '').trim().toLowerCase()
+  if (mockPlan && nodeEnv !== 'development' && nodeEnv !== 'test')
+    throw createError({ statusCode: 400, message: '模拟支付在生产环境强制关闭，不能打开' })
   // 敏感项落库前先确认主密钥存在，避免事务写一半才失败
   if (plans.some((p) => p.kind === 'set' && p.def.type === 'secret')) encryptSecret('probe')
 

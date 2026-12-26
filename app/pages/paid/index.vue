@@ -3,7 +3,7 @@
  * 知识付费门面：付费合集墙。之前只有 /paid/:slug 详情，/paid 本身 404，
  * 首页「知识付费」入口无处可去。这里列已发布付费合集（标题/价格/篇数/简介），
  * 点进详情可试看开头，付费墙与正文下发仍全部由服务端判定。
- * 渠道状态如实展示：未配置不假下单，手工凭证通道保留。
+ * 渠道状态如实展示：未配置不假下单；购买前登录，权益归 user_id。
  */
 type Collection = {
   id: number; slug: string; title: string; subtitle: string; cover: string
@@ -59,10 +59,10 @@ useSeo({
       <h1 class="kb-hero__title">付费专题，<br />先试看再决定。</h1>
       <p class="kb-hero__lead">
         每个专题都能点进去试看开头和完整目录，觉得值再解锁。
-        <template v-if="!anyChannelLive">在线支付渠道尚未开通，目前凭购买凭证进入——已有凭证直接在专题页输入即可。</template>
+        <template v-if="!anyChannelLive">在线支付渠道尚未开通，可先登录收藏，支付开通后在这里购买。</template>
       </p>
       <p class="paid-mine">
-        <NuxtLink to="/paid/mine" class="kb-back">我的已购 →</NuxtLink>
+        <NuxtLink to="/account" class="kb-back">我的书架 →</NuxtLink>
       </p>
     </header>
 

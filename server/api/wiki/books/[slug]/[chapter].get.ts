@@ -1,6 +1,5 @@
 import { getBookBySlug, getChapter, listChapters, useDb } from '../../../../utils/db'
-import { effectiveAccess, getPostById, hasEntitlement } from '../../../../utils/content'
-import { buyerKey } from '../../../../utils/buyer'
+import { effectiveAccess, getPostById } from '../../../../utils/content'
 import { currentUser, hasUserEntitlement } from '../../../../utils/identity'
 
 /** O0 止血：旧章节直读必须查 published + 隐藏 + 付费，未解锁不下发全文。 */
@@ -26,8 +25,7 @@ export default defineEventHandler(async (event) => {
     if (post && post.status !== 'published') throw createError({ statusCode: 404, message: '章节不存在' })
     if (post && effectiveAccess(post).paid) {
       const user = currentUser(event)
-      const key = buyerKey(event)
-      const unlocked = (user && hasUserEntitlement(user.id, post)) || (key && hasEntitlement(key, post))
+      const unlocked = Boolean(user && hasUserEntitlement(user.id, post))
       if (!unlocked) throw createError({ statusCode: 403, message: '该内容为付费内容，请登录购买后查看' })
     }
   }

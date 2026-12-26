@@ -55,6 +55,23 @@ const prev = computed(() => (flowIdx.value > 0 ? flow.value[flowIdx.value - 1] :
 const next = computed(() => (flowIdx.value >= 0 && flowIdx.value < flow.value.length - 1 ? flow.value[flowIdx.value + 1] : null))
 
 const media_url = computed(() => post.value?.media_url ?? post.value?.media_url ?? '')
+const checkoutOptions = computed(() => {
+  const opts: { kind: 'collection' | 'post'; id: number; label: string; price_fen: number; entry_token?: string }[] = []
+  const entries = post.value?.paywall?.checkout_entries ?? []
+  const coll = post.value?.paywall?.collection
+  if (coll?.id && coll.price > 0)
+    opts.push({
+      kind: 'collection', id: coll.id, label: '整部专题', price_fen: coll.price,
+      entry_token: entries.find((e: any) => e.intent_type === 'paid_collection')?.entry_token,
+    })
+  if (post.value?.paywall?.post_price > 0 && post.value?.id)
+    opts.push({
+      kind: 'post', id: post.value.id, label: '只看这一篇',
+      price_fen: post.value.paywall.post_price,
+      entry_token: entries.find((e: any) => e.intent_type === 'paid_post')?.entry_token,
+    })
+  return opts
+})
 const { theme, setTheme } = useSiteTheme()
 
 const seoOrigin = siteOrigin()
@@ -119,8 +136,8 @@ useSeo(() => {
             <div class="pd-wall__box">
               <p class="pd-wall__kicker">PAYWALL</p>
               <h3 class="pd-wall__title">解锁这一篇</h3>
-              <p class="pd-wall__text">{{ post?.paywall?.hint ?? '购买后凭凭证进入；已有凭证直接输入即可。' }}</p>
-              <PaidLogin @unlocked="refreshPost" />
+              <p class="pd-wall__text">{{ post?.paywall?.hint ?? '登录后购买，权益归账号所有。' }}</p>
+              <PaidCheckout :options="checkoutOptions" @unlocked="refreshPost" />
             </div>
           </div>
         </template>

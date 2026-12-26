@@ -24,6 +24,16 @@ import {
   PAYMENT_CHANNEL_APP_CODE,
 } from './payment-channel-config'
 import { ensureContentSchema } from './content'
+import {
+  CONTRACT_VERSION, contractCheckoutKind, contractPresentation,
+  type Channel as ContractChannel,
+} from '../../packages/shared/payment-client/index.ts'
+import {
+  buildLedgerEntry, buildPaymentEvent, entrySourceLabel, isProductionEnv,
+  mockChannelAvailable, normalizePaymentEventPayload, summarizeLedger,
+  type LedgerEntryType,
+} from '../../packages/shared/payment-core/index.ts'
+import { emitPaymentOrderUpdated } from './realtime'
 
 /**
  * 官网支付：统一支付契约（PAY2）+ 真实渠道适配器（PAY4）。
@@ -50,9 +60,11 @@ import { ensureContentSchema } from './content'
 export const PAY_APP_CODE = 'official'
 export const PAY_ORDER_PREFIX = 'OF'
 export type PayChannel = string
-export type OrderStatus = 'pending' | 'paid' | 'closed' | 'refunding' | 'refunded' | 'failed'
+export type OrderStatus = 'pending' | 'paid' | 'closed' | 'expired' | 'refunding' | 'refunded' | 'failed'
 
+const ensuredDbs = new WeakSet<object>()
 export function ensurePaymentSchema(db: DatabaseSync = useDb()) {
+  if (ensuredDbs.has(db)) return
   ensureContentSchema(db)
   ensurePaymentChannelConfigSchema(db)
   db.exec(`
@@ -127,6 +139,122 @@ CREATE INDEX IF NOT EXISTS idx_pay_refunds_status ON pay_refunds(status, id DESC
   addEntCol('user_id', 'user_id INTEGER')
   addEntCol('grant_source', "grant_source TEXT NOT NULL DEFAULT ''")
   addEntCol('source_order_no', "source_order_no TEXT NOT NULL DEFAULT ''")
+  // 契约 1.2 加法迁移：来源/币种/实付/履约 + 入口上下文/报价/支付尝试/流水/幂等
+  addOrderCol('acquisition_source', "acquisition_source TEXT NOT NULL DEFAULT 'unknown'")
+  addOrderCol('currency', "currency TEXT NOT NULL DEFAULT 'CNY'")
+  addOrderCol('paid_amount_fen', 'paid_amount_fen INTEGER')
+  addOrderCol('fulfillment_status', "fulfillment_status TEXT NOT NULL DEFAULT 'not_started'")
+  addOrderCol('closed_at', 'closed_at TEXT')
+  db.exec(`
+CREATE TABLE IF NOT EXISTS checkout_entry_contexts (
+  token_hash TEXT PRIMARY KEY,
+  app_code TEXT NOT NULL DEFAULT 'official',
+  entry_source TEXT NOT NULL,
+  intent_type TEXT NOT NULL,
+  subject_type TEXT NOT NULL,
+  subject_id TEXT NOT NULL,
+  user_id INTEGER,
+  guest_id INTEGER,
+  session_id_hash TEXT NOT NULL DEFAULT '',
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_checkout_entry_expires ON checkout_entry_contexts(expires_at);
+CREATE TABLE IF NOT EXISTS checkout_quotes (
+  quote_id TEXT PRIMARY KEY,
+  app_code TEXT NOT NULL DEFAULT 'official',
+  user_id INTEGER NOT NULL,
+  intent_type TEXT NOT NULL,
+  collection_id INTEGER,
+  post_id INTEGER,
+  subject TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  amount_fen INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'CNY',
+  entry_source TEXT NOT NULL DEFAULT 'unknown',
+  acquisition_source TEXT NOT NULL DEFAULT 'unknown',
+  snapshot TEXT NOT NULL,
+  snapshot_hash TEXT NOT NULL,
+  already_owned INTEGER NOT NULL DEFAULT 0,
+  pending_biz_order_no TEXT,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS pay_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  payment_no TEXT NOT NULL UNIQUE,
+  app_code TEXT NOT NULL DEFAULT 'official',
+  biz_order_no TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  checkout_kind TEXT NOT NULL DEFAULT '',
+  presentation TEXT NOT NULL DEFAULT '',
+  amount_fen INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'CNY',
+  status TEXT NOT NULL DEFAULT 'pending',
+  channel_trade_no TEXT,
+  channel_error_code TEXT NOT NULL DEFAULT '',
+  idempotency_key TEXT NOT NULL DEFAULT '',
+  expires_at TEXT,
+  paid_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_pay_payments_order ON pay_payments(biz_order_no, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_payments_channel_trade
+  ON pay_payments(channel, channel_trade_no) WHERE channel_trade_no IS NOT NULL AND channel_trade_no <> '';
+CREATE TABLE IF NOT EXISTS pay_ledger_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ledger_entry_id TEXT NOT NULL UNIQUE,
+  app_code TEXT NOT NULL DEFAULT 'official',
+  biz_order_no TEXT NOT NULL,
+  payment_no TEXT NOT NULL DEFAULT '',
+  refund_no TEXT,
+  entry_type TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT 'none',
+  amount_fen INTEGER NOT NULL DEFAULT 0,
+  fee_amount_fen INTEGER,
+  currency TEXT NOT NULL DEFAULT 'CNY',
+  channel TEXT NOT NULL DEFAULT '',
+  checkout_kind TEXT NOT NULL DEFAULT '',
+  presentation TEXT NOT NULL DEFAULT '',
+  channel_trade_no TEXT,
+  status_before TEXT NOT NULL DEFAULT '',
+  status_after TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'system',
+  is_mock INTEGER NOT NULL DEFAULT 0,
+  request_id TEXT NOT NULL DEFAULT '',
+  operator TEXT NOT NULL DEFAULT 'system',
+  remark TEXT NOT NULL DEFAULT '',
+  occurred_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_pay_ledger_app_time ON pay_ledger_entries(app_code, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_pay_ledger_payment ON pay_ledger_entries(payment_no);
+CREATE INDEX IF NOT EXISTS idx_pay_ledger_order ON pay_ledger_entries(biz_order_no);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_ledger_once
+  ON pay_ledger_entries(payment_no, entry_type, channel_trade_no)
+  WHERE channel_trade_no IS NOT NULL AND channel_trade_no <> '';
+CREATE TABLE IF NOT EXISTS checkout_idempotency (
+  app_code TEXT NOT NULL DEFAULT 'official',
+  user_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (app_code, user_id, action, idempotency_key)
+);
+`)
+  // 历史订单回填支付尝试（只做加法、幂等）：旧单 payment_no 即首笔尝试
+  db.exec(`
+INSERT OR IGNORE INTO pay_payments(payment_no, app_code, biz_order_no, channel, checkout_kind, presentation,
+  amount_fen, currency, status, channel_trade_no, idempotency_key, expires_at, paid_at, created_at)
+SELECT payment_no, app_code, biz_order_no, channel, checkout_kind_snapshot, presentation,
+  amount_fen, 'CNY', CASE WHEN status='failed' THEN 'failed' ELSE status END,
+  channel_trade_no, idempotency_key, expires_at, paid_at, created_at
+FROM pay_orders WHERE payment_no IS NOT NULL AND payment_no <> '';
+`)
+  ensuredDbs.add(db)
 }
 
 /* ---------------------------------------------------------- 渠道开关 */
@@ -173,6 +301,91 @@ export function paymentManualEnabled(): boolean {
 }
 export function paymentOrderTimeoutMinutes(): number {
   return cfgNumber('payment_order_timeout_minutes')
+}
+/** 新统一收银台入口开关：关闭只回退入口，不关回调/查单/退款 */
+export function cashierEnabled(): boolean {
+  try { return cfgBool('cashier_enabled') } catch { return true }
+}
+export function paymentMockConfigEnabled(): boolean {
+  try { return cfgBool('payment_mock_enabled') } catch { return false }
+}
+/** 模拟支付有效开关：非生产 + cashier + 本项目 mock 开关；生产强制关 */
+export function paymentMockEnabled(): boolean {
+  return mockChannelAvailable({
+    cashier_enabled: cashierEnabled(),
+    payment_mock_enabled: paymentMockConfigEnabled(),
+    node_env: process.env.NODE_ENV,
+  })
+}
+export function paymentIsProduction(): boolean {
+  return isProductionEnv(process.env.NODE_ENV)
+}
+
+/* ---------------------------------------------------------- 流水账本（只追加） */
+let ledgerSeq = 0
+export function appendLedger(db: DatabaseSync, input: {
+  biz_order_no: string; payment_no: string; refund_no?: string | null
+  entry_type: LedgerEntryType; amount_fen: number; channel: string
+  checkout_kind?: string; presentation?: string; channel_trade_no?: string | null
+  status_before?: string; status_after?: string
+  source?: 'callback' | 'query' | 'system' | 'operator' | 'mock' | 'reconciliation'
+  operator?: string; remark?: string; occurred_at?: string
+}) {
+  const occurred = input.occurred_at ?? new Date().toISOString()
+  const entry = buildLedgerEntry({
+    ledger_entry_id: `LEOF${Date.now().toString(36).toUpperCase()}${(++ledgerSeq).toString(36).toUpperCase()}${randomBytes(4).toString('hex').toUpperCase()}`,
+    app_code: 'official',
+    biz_order_no: input.biz_order_no,
+    payment_no: input.payment_no,
+    refund_no: input.refund_no ?? null,
+    entry_type: input.entry_type,
+    amount_fen: input.amount_fen,
+    channel: input.channel,
+    checkout_kind: input.checkout_kind ?? '',
+    presentation: input.presentation ?? '',
+    channel_trade_no: input.channel_trade_no ?? null,
+    status_before: input.status_before ?? '',
+    status_after: input.status_after ?? '',
+    source: input.source ?? (input.channel === 'mock' ? 'mock' : 'system'),
+    occurred_at: occurred,
+  })
+  db.prepare(
+    `INSERT OR IGNORE INTO pay_ledger_entries(ledger_entry_id, app_code, biz_order_no, payment_no, refund_no,
+       entry_type, direction, amount_fen, fee_amount_fen, currency, channel, checkout_kind, presentation,
+       channel_trade_no, status_before, status_after, source, is_mock, operator, remark, occurred_at)
+     VALUES(?, 'official', ?, ?, ?, ?, ?, ?, ?, 'CNY', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(entry.ledger_entry_id, entry.biz_order_no, entry.payment_no, entry.refund_no,
+    entry.entry_type, entry.direction, entry.amount_fen, entry.fee_amount_fen,
+    entry.channel, entry.checkout_kind, entry.presentation, entry.channel_trade_no,
+    entry.status_before, entry.status_after, entry.source, entry.is_mock ? 1 : 0,
+    input.operator ?? 'system', (input.remark ?? '').slice(0, 300), entry.occurred_at)
+  return entry
+}
+
+export function ledgerSummary(db: DatabaseSync = useDb()) {
+  ensurePaymentSchema(db)
+  const rows = db.prepare(
+    'SELECT entry_type, direction, amount_fen, is_mock FROM pay_ledger_entries WHERE app_code = ?',
+  ).all(PAY_APP_CODE) as any[]
+  return summarizeLedger(rows.map((r) => ({ ...r, is_mock: r.is_mock === 1 })))
+}
+
+function upsertPaymentAttempt(db: DatabaseSync, order: any, status = 'pending', errorCode = '') {
+  if (!order.payment_no) return
+  db.prepare(
+    `INSERT INTO pay_payments(payment_no, app_code, biz_order_no, channel, checkout_kind, presentation,
+       amount_fen, currency, status, channel_trade_no, channel_error_code, idempotency_key, expires_at, paid_at)
+     VALUES(?, 'official', ?, ?, ?, ?, ?, 'CNY', ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(payment_no) DO UPDATE SET status = excluded.status,
+       channel_trade_no = COALESCE(excluded.channel_trade_no, pay_payments.channel_trade_no),
+       channel_error_code = excluded.channel_error_code,
+       paid_at = COALESCE(excluded.paid_at, pay_payments.paid_at),
+       updated_at = datetime('now')`,
+  ).run(order.payment_no, order.biz_order_no, order.channel,
+    contractCheckoutKind(order.channel, order.checkout_kind_snapshot) ?? order.checkout_kind_snapshot ?? '',
+    contractPresentation(order.presentation, order.channel) ?? order.presentation ?? '',
+    order.amount_fen, status, order.channel_trade_no ?? null, errorCode,
+    order.idempotency_key ?? '', order.expires_at ?? null, order.paid_at ?? null)
 }
 
 function channelStateRaw(channel: string) {
@@ -248,6 +461,11 @@ export function paymentChannels() {
       }
     }),
     payment_enabled: paymentEnabled(),
+    cashier_enabled: cashierEnabled(),
+    payment_mock_enabled: paymentMockEnabled(),
+    payment_mock_config_enabled: paymentMockConfigEnabled(),
+    is_production: paymentIsProduction(),
+    contract_version: CONTRACT_VERSION,
     order_timeout_minutes: paymentOrderTimeoutMinutes(),
     event_secret_configured: Boolean(cfgString('payment_event_secret').trim()),
   }
@@ -277,7 +495,10 @@ export function adminPaymentChannelsView() {
     general_summary: {
       payment_enabled: realOn,
       payment_manual_enabled: false,
-      summary: `真实：${realOn ? '开' : '关'}`,
+      cashier_enabled: cashierEnabled(),
+      payment_mock_enabled: paymentMockEnabled(),
+      is_production: paymentIsProduction(),
+      summary: `真实：${realOn ? '开' : '关'} · 收银台：${cashierEnabled() ? '开' : '关'} · 模拟：${paymentIsProduction() ? '生产强制关' : paymentMockEnabled() ? '开（非生产）' : '关'}`,
     },
     channels: listPaymentChannelConfigs().map((view) => ({
       ...paymentChannelAdminView(view),
@@ -316,6 +537,12 @@ export function getOrder(bizOrderNo: string, db: DatabaseSync = useDb()): OrderR
   return db.prepare('SELECT * FROM pay_orders WHERE biz_order_no = ?').get(bizOrderNo) as OrderRow | undefined
 }
 
+export function getOrderByTradeNo(tradeNo: string, db: DatabaseSync = useDb()): OrderRow | undefined {
+  ensurePaymentSchema(db)
+  return db.prepare('SELECT * FROM pay_orders WHERE payment_no = ? OR biz_order_no = ? LIMIT 1')
+    .get(tradeNo, tradeNo) as OrderRow | undefined
+}
+
 export function normalizeSnapshot(raw: string) {
   try {
     const v = JSON.parse(raw)
@@ -333,11 +560,21 @@ export function normalizeSnapshot(raw: string) {
 }
 export function publicOrder(o: OrderRow) {
   const row = o as OrderRow & Record<string, any>
+  const entry_source = row.entry_source || 'unknown'
   return {
+    contract_version: CONTRACT_VERSION,
     app_code: o.app_code, biz_order_no: o.biz_order_no, payment_no: o.payment_no,
-    channel: o.channel, status: o.status, subject: o.subject, amount_fen: o.amount_fen,
-    user_id: row.user_id ?? null, intent_type: row.intent_type ?? '', entry_source: row.entry_source ?? '',
-    checkout_kind: row.checkout_kind_snapshot ?? '', presentation: row.presentation ?? '',
+    channel: o.channel, status: o.status === 'failed' ? 'closed' : o.status,
+    subject: o.subject, amount_fen: o.amount_fen,
+    paid_amount_fen: row.paid_amount_fen ?? (o.status === 'paid' ? o.amount_fen : null),
+    currency: 'CNY',
+    user_id: row.user_id ?? null, intent_type: row.intent_type ?? '', entry_source,
+    entry_source_label: entrySourceLabel('official', entry_source),
+    acquisition_source: row.acquisition_source || 'unknown',
+    checkout_kind: contractCheckoutKind(o.channel, row.checkout_kind_snapshot) ?? '',
+    presentation: contractPresentation(row.presentation, o.channel) ?? '',
+    is_mock: o.channel === 'mock',
+    fulfillment_status: row.fulfillment_status || (o.status === 'paid' ? 'fulfilled' : 'not_started'),
     collection_id: o.collection_id, post_id: o.post_id,
     snapshot: normalizeSnapshot(o.snapshot), snapshot_hash: o.snapshot_hash,
     idempotency_key: o.idempotency_key, paid_at: o.paid_at, expires_at: o.expires_at,
@@ -346,42 +583,25 @@ export function publicOrder(o: OrderRow) {
 }
 
 export type ChannelPayment = {
-  channel: 'wechat' | 'alipay'
+  channel: 'wechat' | 'alipay' | 'mock'
   checkout_kind: string
   checkout_label: string
-  presentation: 'qr' | 'redirect'
-  mode: 'qr' | 'redirect'
-  /** 微信 Native 二维码内容，前端渲染二维码 */
+  presentation: 'qr_code' | 'redirect' | 'mock'
+  mode: 'qr_code' | 'redirect' | 'mock'
   code_url?: string
-  /** 支付宝电脑网站支付跳转地址 */
   redirect_url?: string
+  mock_confirm_token?: string
 }
 
-/**
- * 建业务订单：服务端按现价核价并锁定快照，前端传来的金额一律不采信。
- * 同一 idempotencyKey 重放返回同一订单（参数不一致则 409）及同一支付参数。
- * 真实渠道未开通/未配置直接 409 不建单（不假下单）；渠道 available 时真下单：
- * 先落 pending 单再调渠道，渠道失败把单置 failed 并 502 明示（可换新单重试），
- * 绝不留一笔「以为能付」的假单。manual 建待手工确认单。
- */
-export async function createOrder(input: {
-  userKey: string; userId?: number | null; intentType?: string; entrySource?: string; channel: PayChannel; collectionId?: number | null; postId?: number | null
-  idempotencyKey?: string; attempt?: number
-  /** 支付宝支付完成跳回的站内路径（只认 /paid、/courses 开头，域名取配置中心） */
-  returnPath?: string
-}, db: DatabaseSync = useDb()): Promise<{ order: OrderRow; replayed: boolean; payment: ChannelPayment | null }> {
+/** 商品核价（服务端唯一价格源）：quote 与 confirm 共用，前端金额永不采信。 */
+export function pricePaidProduct(
+  input: { collectionId?: number | null; postId?: number | null }, db: DatabaseSync = useDb(),
+) {
   ensurePaymentSchema(db)
-  const userKey = String(input.userKey ?? '').trim()
-  if (!userKey || userKey.length > 200) throw createError({ statusCode: 400, message: '请填写购买凭证（邮箱或凭证号）' })
-  const channel = String(input.channel ?? '').trim().toLowerCase()
-  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(channel))
-    throw createError({ statusCode: 400, message: '支付渠道无效' })
   const collectionId = input.collectionId ? Number(input.collectionId) : null
   const postId = input.postId ? Number(input.postId) : null
   if (!collectionId && !postId) throw createError({ statusCode: 400, message: '请选择合集或单篇' })
   if (collectionId && postId) throw createError({ statusCode: 400, message: '合集与单篇只能选一个' })
-
-  // 服务端核价：合集看 collections.price，单篇看 posts.price（均为整数分）
   let subject = ''
   let amountFen = 0
   let snapshot: Record<string, unknown>
@@ -392,14 +612,53 @@ export async function createOrder(input: {
     subject = c.title; amountFen = c.price
     snapshot = { snapshot_version: 2, intent_type: 'paid_collection', collection_id: c.id, post_id: null, slug: c.slug, title: c.title, unit_price_fen: c.price, quantity: 1, entitlement_version: 1 }
   } else {
-    const p = db.prepare('SELECT id, slug, title, access, price, status, collection_id FROM posts WHERE id = ?').get(postId) as any
-    if (!p || p.status !== 'published') throw createError({ statusCode: 404, message: '文章不存在' })
-    if (!(p.price > 0)) throw createError({ statusCode: 400, message: '该单篇未单独售价，请购买所属合集' })
-    subject = p.title; amountFen = p.price
-    snapshot = { snapshot_version: 2, intent_type: 'paid_post', collection_id: null, post_id: p.id, slug: p.slug, title: p.title, unit_price_fen: p.price, quantity: 1, entitlement_version: 1 }
+    const post = db.prepare('SELECT id, slug, title, access, price, status, collection_id FROM posts WHERE id = ?').get(postId) as any
+    if (!post || post.status !== 'published') throw createError({ statusCode: 404, message: '文章不存在' })
+    if (!(post.price > 0)) throw createError({ statusCode: 400, message: '该单篇未单独售价，请购买所属合集' })
+    subject = post.title; amountFen = post.price
+    snapshot = { snapshot_version: 2, intent_type: 'paid_post', collection_id: null, post_id: post.id, slug: post.slug, title: post.title, unit_price_fen: post.price, quantity: 1, entitlement_version: 1 }
   }
   if (!Number.isInteger(amountFen) || amountFen <= 0)
     throw createError({ statusCode: 400, message: '商品价格无效（须为正整数分）' })
+  return { collectionId, postId, subject, amountFen, snapshot }
+}
+
+/** 是否已拥有（合集权益覆盖单篇）：quote already_owned 与建单防重复共用。 */
+export function userOwnsProduct(
+  userId: number, collectionId: number | null, postId: number | null, db: DatabaseSync = useDb(),
+): boolean {
+  ensurePaymentSchema(db)
+  const today = new Date().toISOString().slice(0, 10)
+  const rows = db.prepare(
+    `SELECT collection_id, post_id FROM entitlements
+     WHERE user_id = ? AND (expires_at IS NULL OR expires_at >= ?)`,
+  ).all(userId, today) as { collection_id: number | null; post_id: number | null }[]
+  if (collectionId) return rows.some((r) => r.collection_id === collectionId)
+  if (!postId) return false
+  if (rows.some((r) => r.post_id === postId)) return true
+  const post = db.prepare('SELECT collection_id FROM posts WHERE id = ?').get(postId) as any
+  return Boolean(post?.collection_id && rows.some((r) => r.collection_id === post.collection_id))
+}
+
+/**
+ * 建业务订单：服务端核价锁定快照；真实渠道未开通不建单（不假下单），
+ * 模拟支付非生产真履约；渠道失败只置支付单 failed，业务单保持 pending 可换渠道续付。
+ */
+export async function createOrder(input: {
+  userKey: string; userId?: number | null; intentType?: string; entrySource?: string
+  acquisitionSource?: string; channel: PayChannel
+  collectionId?: number | null; postId?: number | null
+  idempotencyKey?: string; attempt?: number; returnPath?: string
+}, db: DatabaseSync = useDb()): Promise<{ order: OrderRow; replayed: boolean; payment: ChannelPayment | null }> {
+  ensurePaymentSchema(db)
+  const userKey = String(input.userKey ?? '').trim()
+  if (!userKey || userKey.length > 200) throw createError({ statusCode: 401, message: '请先登录后购买' })
+  const channel = String(input.channel ?? '').trim().toLowerCase()
+  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(channel))
+    throw createError({ statusCode: 400, message: '支付渠道无效' })
+  const { collectionId, postId, subject, amountFen, snapshot } = pricePaidProduct(input, db)
+  if (input.userId && userOwnsProduct(input.userId, collectionId, postId, db))
+    throw createError({ statusCode: 409, message: '已拥有该权益，无需重复购买' })
 
   const attempt = Number.isInteger(input.attempt) && (input.attempt as number) >= 1 ? (input.attempt as number) : 1
   const bizOrderNo = genBizOrderNo()
@@ -409,26 +668,51 @@ export async function createOrder(input: {
     if (existing.user_key !== userKey || existing.channel !== channel || existing.amount_fen !== amountFen
       || existing.collection_id !== collectionId || existing.post_id !== postId)
       throw createError({ statusCode: 409, message: '幂等键已用于另一笔订单' })
-    if (existing.status === 'failed' || existing.status === 'closed')
+    if (existing.status === 'closed' || existing.status === 'expired')
       throw createError({ statusCode: 409, message: '该订单已失效，请重新下单' })
-    // 重放：已有支付参数直接回；pending 但无参数（上次调渠道中途崩）则补调一次
+    if (existing.status === 'paid')
+      return { order: existing, replayed: true, payment: null }
+    // 重放：已有支付参数直接回；pending 但无参数（上次调渠道中途崩）则补调一次。
+    // 历史 failed 业务单按 pending 恢复（失败只在支付单层，契约 §5.1）。
+    if (existing.status === 'failed')
+      db.prepare("UPDATE pay_orders SET status = 'pending', updated_at = datetime('now') WHERE biz_order_no = ?").run(existing.biz_order_no)
     let payment: ChannelPayment | null = null
-    if (channel !== 'manual' && existing.status === 'pending') {
-      payment = existing.pay_url
-        ? paymentFromStored(channel, existing.pay_url)
-        : await placeChannelOrder(existing, input.returnPath, db)
+    if (existing.status === 'pending' || existing.status === 'failed') {
+      payment = channel === 'mock'
+        ? issueMockPayment(getOrder(existing.biz_order_no, db)!, db)
+        : existing.pay_url
+          ? paymentFromStored(channel as 'wechat' | 'alipay', existing.pay_url)
+          : await placeChannelOrder(getOrder(existing.biz_order_no, db)!, input.returnPath, db)
     }
     return { order: getOrder(existing.biz_order_no, db)!, replayed: true, payment }
   }
 
-  // 新单 gate（幂等重放已建订单不挡）：手工只看手工开关；真实须总开关 + 渠道
-  // status + 参数齐 + 结算已接通
-  if (channel === 'manual') {
+  // 同一用户同一商品已有待支付单：不重复建单，引导继续支付（契约 §6.3）
+  if (input.userId) {
+    const pending = db.prepare(
+      `SELECT biz_order_no FROM pay_orders WHERE user_id = ? AND status IN ('pending', 'failed')
+         AND ((? IS NOT NULL AND collection_id = ?) OR (? IS NOT NULL AND post_id = ?))
+         AND (expires_at IS NULL OR expires_at > ?) ORDER BY id DESC LIMIT 1`,
+    ).get(input.userId, collectionId, collectionId, postId, postId, new Date().toISOString()) as any
+    if (pending)
+      throw createError({ statusCode: 409, message: '已有待支付订单，请先继续支付或取消订单' })
+  }
+  // 新单 gate（幂等重放已建订单不挡）：手工已删除；模拟只看 cashier+mock+非生产；
+  // 真实须总开关 + 渠道 status + 参数齐 + 结算已接通
+  if (!cashierEnabled()) {
+    throw createError({ statusCode: 403, message: '收银台暂未开放' })
+  } else if (channel === 'manual') {
     throw createError({ statusCode: 409, message: '手工支付已下线，支付尚未开通时不能下单' })
+  } else if (channel === 'mock') {
+    if (!paymentMockEnabled())
+      throw createError({
+        statusCode: 422,
+        message: paymentIsProduction() ? '模拟支付在生产环境强制关闭' : '模拟支付未开启',
+      })
   } else {
     const st = channelState(channel)
     if (!st.payment_enabled)
-      throw createError({ statusCode: 409, message: '真实支付已关闭，暂时不能在线下单；手工开通通道以付费墙提示为准' })
+      throw createError({ statusCode: 422, message: '真实支付尚未开通，暂时不能在线下单' })
     if (!st.checkout_supported)
       throw createError({ statusCode: 409, message: `${st.unsupported_reason}，不能下单；暂时不能在线下单` })
     if (!st.available)
@@ -438,60 +722,161 @@ export async function createOrder(input: {
   const snapshotText = JSON.stringify(snapshot)
   const snapshotHash = createHash('sha256').update(snapshotText).digest('hex')
   const expiresAt = new Date(Date.now() + paymentOrderTimeoutMinutes() * 60_000).toISOString()
-  const channelView = getPaymentChannelConfig(channel)
-  const checkoutOption = paymentCheckoutOption(channel, channelView?.checkout_kind ?? '')
+  const channelView = channel === 'mock' ? null : getPaymentChannelConfig(channel)
+  const checkoutOption = channel === 'mock' ? null : paymentCheckoutOption(channel, channelView?.checkout_kind ?? '')
+  const contract_kind = channel === 'mock' ? 'mock'
+    : contractCheckoutKind(channel, channelView?.checkout_kind ?? '') ?? ''
+  const contract_presentation = channel === 'mock' ? 'mock'
+    : contractPresentation(checkoutOption?.presentation ?? '', channel) ?? ''
   db.prepare(
     `INSERT INTO pay_orders(app_code, biz_order_no, payment_no, channel, status, user_key, user_id,
-       intent_type, entry_source, checkout_kind_snapshot, presentation,
+       intent_type, entry_source, acquisition_source, checkout_kind_snapshot, presentation, currency,
+       fulfillment_status,
        collection_id, post_id, subject, amount_fen, snapshot, snapshot_hash, idempotency_key, expires_at)
-     VALUES('official', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES('official', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, 'CNY', 'not_started', ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(bizOrderNo, genPaymentNo(), channel, userKey, input.userId ?? null,
-    String(input.intentType || snapshot.intent_type || ''), String(input.entrySource || '').slice(0, 60),
-    channelView?.checkout_kind ?? '', checkoutOption?.presentation ?? '',
+    String(input.intentType || snapshot.intent_type || ''),
+    String(input.entrySource || 'unknown').slice(0, 60),
+    String(input.acquisitionSource || 'unknown').slice(0, 60),
+    contract_kind, contract_presentation,
     collectionId, postId, subject, amountFen, snapshotText, snapshotHash, idempotencyKey, expiresAt)
   const order = getOrder(bizOrderNo, db)!
-  const payment = await placeChannelOrder(order, input.returnPath, db)
+  upsertPaymentAttempt(db, order, 'pending')
+  appendLedger(db, {
+    biz_order_no: bizOrderNo, payment_no: order.payment_no ?? '', entry_type: 'payment_created',
+    amount_fen: amountFen, channel, checkout_kind: contract_kind, presentation: contract_presentation,
+    status_before: '', status_after: 'pending',
+    source: channel === 'mock' ? 'mock' : 'system',
+  })
+  const payment = channel === 'mock'
+    ? issueMockPayment(order, db)
+    : await placeChannelOrder(order, input.returnPath, db)
   return { order: getOrder(bizOrderNo, db)!, replayed: false, payment }
 }
 
 function paymentFromStored(channel: 'wechat' | 'alipay', payUrl: string): ChannelPayment {
   const option = paymentCheckoutOption(channel, getPaymentChannelConfig(channel)?.checkout_kind ?? '')
-  const presentation = option?.presentation ?? (channel === 'wechat' ? 'qr' : 'redirect')
+  const kind = contractCheckoutKind(channel, option?.value ?? '') ?? ''
+  const presentation = (contractPresentation(option?.presentation ?? '', channel)
+    ?? (channel === 'wechat' ? 'qr_code' : 'redirect')) as ChannelPayment['presentation']
   return {
     channel,
-    checkout_kind: option?.value ?? '',
+    checkout_kind: kind,
     checkout_label: option?.label ?? paymentChannelLabel(channel),
     presentation,
     mode: presentation,
-    ...(presentation === 'qr' ? { code_url: payUrl } : { redirect_url: payUrl }),
+    ...(presentation === 'qr_code' ? { code_url: payUrl } : { redirect_url: payUrl }),
   }
 }
 
-/** 向真实渠道下单并把支付参数落库；失败置 failed + 502（不留假单） */
+/** 模拟支付参数：令牌只下发一次明文，库里只存哈希；重放/查单时轮换新令牌。 */
+export function issueMockPayment(order: OrderRow, db: DatabaseSync = useDb()): ChannelPayment {
+  const token = `mock_${randomBytes(24).toString('base64url')}`
+  const hash = createHash('sha256').update(token).digest('hex')
+  db.prepare("UPDATE pay_orders SET pay_url = ?, updated_at = datetime('now') WHERE biz_order_no = ?")
+    .run(`mock_sha256:${hash}`, order.biz_order_no)
+  return {
+    channel: 'mock', checkout_kind: 'mock', checkout_label: '模拟付款（不产生真实扣款）',
+    presentation: 'mock', mode: 'mock', mock_confirm_token: token,
+  }
+}
+export function verifyMockToken(order: OrderRow, token: string): boolean {
+  const stored = String((order as any).pay_url ?? '')
+  if (!stored.startsWith('mock_sha256:') || !token) return false
+  const hash = createHash('sha256').update(token).digest('hex')
+  const a = Buffer.from(stored.slice('mock_sha256:'.length))
+  const b = Buffer.from(hash)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/**
+ * 继续支付换渠道/参数失效：新建 payment_no 尝试，旧尝试关闭，业务订单不新建。
+ * 同渠道且参数有效时由调用方直接回原参数，不走这里。
+ */
+export async function resumeChannelOrder(
+  order: OrderRow, channel: string, returnPath: string | undefined, db: DatabaseSync = useDb(),
+): Promise<{ order: OrderRow; payment: ChannelPayment }> {
+  ensurePaymentSchema(db)
+  if (channel === 'manual') throw createError({ statusCode: 422, message: '手工支付已下线' })
+  if (channel === 'mock' && !paymentMockEnabled())
+    throw createError({ statusCode: 422, message: paymentIsProduction() ? '模拟支付在生产环境强制关闭' : '模拟支付未开启' })
+  if (channel !== 'mock') {
+    const st = channelState(channel)
+    if (!st.available)
+      throw createError({ statusCode: 422, message: `${st.name}尚未开通，暂时不能在线下单` })
+  }
+  const channelView = channel === 'mock' ? null : getPaymentChannelConfig(channel)
+  const option = channel === 'mock' ? null : paymentCheckoutOption(channel, channelView?.checkout_kind ?? '')
+  const kind = channel === 'mock' ? 'mock' : contractCheckoutKind(channel, channelView?.checkout_kind ?? '') ?? ''
+  const presentation = channel === 'mock' ? 'mock' : contractPresentation(option?.presentation ?? '', channel) ?? ''
+  const paymentNo = genPaymentNo()
+  db.exec('BEGIN')
+  try {
+    db.prepare(
+      "UPDATE pay_payments SET status = 'closed', updated_at = datetime('now') WHERE biz_order_no = ? AND status = 'pending'",
+    ).run(order.biz_order_no)
+    db.prepare(
+      `UPDATE pay_orders SET channel = ?, payment_no = ?, checkout_kind_snapshot = ?, presentation = ?,
+         pay_url = NULL, status = 'pending', updated_at = datetime('now') WHERE biz_order_no = ?`,
+    ).run(channel, paymentNo, kind, presentation, order.biz_order_no)
+    const fresh = getOrder(order.biz_order_no, db)!
+    upsertPaymentAttempt(db, fresh, 'pending')
+    appendLedger(db, {
+      biz_order_no: fresh.biz_order_no, payment_no: paymentNo, entry_type: 'payment_created',
+      amount_fen: fresh.amount_fen, channel, checkout_kind: kind, presentation,
+      status_before: 'pending', status_after: 'pending',
+      source: channel === 'mock' ? 'mock' : 'system', remark: '继续支付新建支付尝试',
+    })
+    db.exec('RELEASE pay_event')
+  } catch (e) {
+    try { db.exec('ROLLBACK TO pay_event'); db.exec('RELEASE pay_event') } catch { /* ignore */ }
+    throw e
+  }
+  const fresh = getOrder(order.biz_order_no, db)!
+  const payment = channel === 'mock'
+    ? issueMockPayment(fresh, db)
+    : await placeChannelOrder(fresh, returnPath, db)
+  return { order: getOrder(order.biz_order_no, db)!, payment }
+}
+
+/** 向真实渠道下单并把支付参数落库；失败只置支付尝试 failed，业务订单保持 pending 可继续支付。 */
 async function placeChannelOrder(
   order: OrderRow, returnPath: string | undefined, db: DatabaseSync,
 ): Promise<ChannelPayment> {
   const channel = order.channel as 'wechat' | 'alipay'
-  // 按渠道 + 结算方式分发呈现：微信扫码出二维码，支付宝电脑网站跳转
   const option = paymentCheckoutOption(channel, getPaymentChannelConfig(channel)?.checkout_kind ?? '')
   if (!option)
     throw createError({
-      statusCode: 409,
+      statusCode: 422,
       message: `${paymentChannelLabel(channel)}当前结算方式暂未接通，不能下单；暂时不能在线下单`,
     })
   try {
-    const payment = option.channel === 'wechat' && option.value === 'native_qr'
+    const raw = option.channel === 'wechat' && option.value === 'native_qr'
       ? await wechatNativeOrder(order)
       : option.channel === 'alipay' && option.value === 'face_to_face'
         ? await alipayFaceToFaceOrder(order)
         : alipayPagePayOrder(order, returnPath)
+    const payment: ChannelPayment = {
+      ...raw,
+      checkout_kind: contractCheckoutKind(channel, option.value) ?? raw.checkout_kind,
+      presentation: (contractPresentation(option.presentation, channel) ?? raw.presentation) as ChannelPayment['presentation'],
+      mode: (contractPresentation(option.presentation, channel) ?? raw.mode) as ChannelPayment['mode'],
+    }
     const payUrl = payment.code_url ?? payment.redirect_url ?? ''
     db.prepare("UPDATE pay_orders SET pay_url = ?, updated_at = datetime('now') WHERE biz_order_no = ?")
       .run(payUrl, order.biz_order_no)
+    upsertPaymentAttempt(db, getOrder(order.biz_order_no, db)!, 'pending')
     return payment
   } catch (e: any) {
-    db.prepare("UPDATE pay_orders SET status = 'failed', updated_at = datetime('now') WHERE biz_order_no = ? AND status = 'pending'")
-      .run(order.biz_order_no)
+    upsertPaymentAttempt(db, order, 'failed', String(e?.message ?? e).slice(0, 120))
+    appendLedger(db, {
+      biz_order_no: order.biz_order_no, payment_no: order.payment_no ?? '', entry_type: 'payment_failed',
+      amount_fen: order.amount_fen, channel,
+      checkout_kind: contractCheckoutKind(channel, option.value) ?? '',
+      presentation: contractPresentation(option.presentation, channel) ?? '',
+      status_before: 'pending', status_after: 'pending', source: 'system',
+      remark: '渠道下单失败，业务订单保持待支付',
+    })
     throw createError({
       statusCode: 502,
       message: `${paymentChannelLabel(channel)}下单失败：${String(e?.message ?? e).slice(0, 300)}`,
@@ -612,7 +997,8 @@ async function wechatNativeOrder(order: OrderRow): Promise<ChannelPayment> {
     appid: c.app_id,
     mchid: c.mch_id,
     description: order.subject.slice(0, 120),
-    out_trade_no: order.biz_order_no,
+    out_trade_no: order.payment_no || order.biz_order_no,
+    attach: order.payment_no || order.biz_order_no,
     notify_url: c.notify_url,
     // 由订单超时派生：与订单 expires_at 对齐（建单时按 payment_order_timeout_minutes 生成）
     time_expire: new Date(order.expires_at ?? Date.now() + paymentOrderTimeoutMinutes() * 60_000)
@@ -620,7 +1006,7 @@ async function wechatNativeOrder(order: OrderRow): Promise<ChannelPayment> {
     amount: { total: order.amount_fen, currency: 'CNY' },
   })
   if (!res?.code_url) throw new Error('Native 下单成功但未返回 code_url')
-  return { channel: 'wechat', checkout_kind: 'native_qr', checkout_label: 'Native二维码', presentation: 'qr', mode: 'qr', code_url: String(res.code_url) }
+  return { channel: 'wechat', checkout_kind: 'wechat_native', checkout_label: '扫码付款', presentation: 'qr_code', mode: 'qr_code', code_url: String(res.code_url) }
 }
 
 /** 解密微信回调 resource：AES-256-GCM，key=APIv3 密钥 UTF-8 字节，末 16 字节为 tag */
@@ -737,16 +1123,17 @@ function alipayPagePayOrder(order: OrderRow, returnPath?: string): ChannelPaymen
   const params = alipaySignedParams(
     'alipay.trade.page.pay',
     {
-      out_trade_no: order.biz_order_no,
+      out_trade_no: order.payment_no || order.biz_order_no,
       product_code: 'FAST_INSTANT_TRADE_PAY',
       total_amount: fenToYuan(order.amount_fen),
       subject: order.subject.slice(0, 120),
       timeout_express: alipayTimeoutExpress(order),
+      passback_params: encodeURIComponent(order.payment_no || order.biz_order_no),
     },
     { notify_url: c.notify_url, ...(return_url ? { return_url } : {}) },
   )
   return {
-    channel: 'alipay', checkout_kind: 'official_payment', checkout_label: '官方支付',
+    channel: 'alipay', checkout_kind: 'alipay_page', checkout_label: '跳转付款',
     presentation: 'redirect', mode: 'redirect',
     redirect_url: `${alipayGateway()}?${new URLSearchParams(params).toString()}`,
   }
@@ -758,17 +1145,18 @@ async function alipayFaceToFaceOrder(order: OrderRow): Promise<ChannelPayment> {
   const node = await alipayCallGateway(
     'alipay.trade.precreate',
     {
-      out_trade_no: order.biz_order_no,
+      out_trade_no: order.payment_no || order.biz_order_no,
       total_amount: fenToYuan(order.amount_fen),
       subject: order.subject.slice(0, 120),
       timeout_express: alipayTimeoutExpress(order),
+      passback_params: encodeURIComponent(order.payment_no || order.biz_order_no),
     },
     { notify_url: c.notify_url },
   )
   if (!node?.qr_code) throw new Error('当面付下单成功但未返回二维码')
   return {
-    channel: 'alipay', checkout_kind: 'face_to_face', checkout_label: '当面付',
-    presentation: 'qr', mode: 'qr', code_url: String(node.qr_code),
+    channel: 'alipay', checkout_kind: 'alipay_face_to_face', checkout_label: '扫码付款',
+    presentation: 'qr_code', mode: 'qr_code', code_url: String(node.qr_code),
   }
 }
 
@@ -843,10 +1231,21 @@ type ChannelQuery = {
 async function queryChannel(order: OrderRow): Promise<ChannelQuery> {
   if (order.channel === 'wechat') {
     const c = wechatCfg()
-    const res = await wechatRequest(
-      'GET',
-      `/v3/pay/transactions/out-trade-no/${encodeURIComponent(order.biz_order_no)}?mchid=${encodeURIComponent(c.mch_id)}`,
-    )
+    const tradeNo = order.payment_no || order.biz_order_no
+    let res: any
+    try {
+      res = await wechatRequest(
+        'GET',
+        `/v3/pay/transactions/out-trade-no/${encodeURIComponent(tradeNo)}?mchid=${encodeURIComponent(c.mch_id)}`,
+      )
+    } catch (e) {
+      if (tradeNo === order.biz_order_no) throw e
+      // 历史单渠道单号是 biz_order_no，查不到再回落一次
+      res = await wechatRequest(
+        'GET',
+        `/v3/pay/transactions/out-trade-no/${encodeURIComponent(order.biz_order_no)}?mchid=${encodeURIComponent(c.mch_id)}`,
+      )
+    }
     const state = String(res?.trade_state ?? '')
     return {
       status: state === 'SUCCESS' ? 'paid'
@@ -859,12 +1258,19 @@ async function queryChannel(order: OrderRow): Promise<ChannelQuery> {
     }
   }
   let node: any
+  const tradeNo = order.payment_no || order.biz_order_no
   try {
-    node = await alipayCallGateway('alipay.trade.query', { out_trade_no: order.biz_order_no })
+    node = await alipayCallGateway('alipay.trade.query', { out_trade_no: tradeNo })
   } catch (e: any) {
-    // page pay 在用户打开收银台前支付宝侧无此交易，轮询视为待支付而非失败
-    if (e?.raw?.sub_code === 'ACQ.TRADE_NOT_EXIST') return { status: 'pending' }
-    throw e
+    if (e?.raw?.sub_code === 'ACQ.TRADE_NOT_EXIST' && tradeNo !== order.biz_order_no) {
+      try {
+        node = await alipayCallGateway('alipay.trade.query', { out_trade_no: order.biz_order_no })
+      } catch (e2: any) {
+        if (e2?.raw?.sub_code === 'ACQ.TRADE_NOT_EXIST') return { status: 'pending' }
+        throw e2
+      }
+    } else if (e?.raw?.sub_code === 'ACQ.TRADE_NOT_EXIST') return { status: 'pending' }
+    else throw e
   }
   const tradeStatus = String(node?.trade_status ?? '')
   return {
@@ -884,9 +1290,36 @@ const lastChannelSync = new Map<string, number>()
  * 只对 pending 的真实渠道单动作；金额与快照不一致绝不履约（applyPaymentEvent 再核一遍）。
  * 渠道查单失败抛错给调用方明示，但不改变本地订单状态。
  */
+/** 待支付过期转 expired（只转状态+流水，不删单）；返回是否已过期。 */
+export function expireOrderIfNeeded(order: OrderRow, db: DatabaseSync = useDb()): boolean {
+  if (order.status !== 'pending' && order.status !== 'failed') return false
+  if (!order.expires_at || new Date(order.expires_at).getTime() > Date.now()) return false
+  db.prepare(
+    "UPDATE pay_orders SET status = 'expired', closed_at = datetime('now'), updated_at = datetime('now') WHERE biz_order_no = ? AND status IN ('pending', 'failed')",
+  ).run(order.biz_order_no)
+  db.prepare(
+    "UPDATE pay_payments SET status = 'expired', updated_at = datetime('now') WHERE biz_order_no = ? AND status = 'pending'",
+  ).run(order.biz_order_no)
+  appendLedger(db, {
+    biz_order_no: order.biz_order_no, payment_no: order.payment_no ?? '', entry_type: 'payment_expired',
+    amount_fen: order.amount_fen, channel: order.channel,
+    checkout_kind: contractCheckoutKind(order.channel, (order as any).checkout_kind_snapshot) ?? '',
+    presentation: contractPresentation((order as any).presentation, order.channel) ?? '',
+    status_before: 'pending', status_after: 'expired', source: 'system',
+  })
+  const userId = (order as any).user_id
+  if (userId) emitPaymentOrderUpdated(userId, {
+    contract_version: CONTRACT_VERSION, app_code: PAY_APP_CODE,
+    biz_order_no: order.biz_order_no, status: 'expired', updated_at: new Date().toISOString(),
+  })
+  return true
+}
+
 export async function syncOrderFromChannel(
   order: OrderRow, db: DatabaseSync = useDb(),
 ): Promise<OrderRow> {
+  if (order.status === 'pending' && expireOrderIfNeeded(order, db))
+    return getOrder(order.biz_order_no, db) ?? order
   if (order.status !== 'pending' || (order.channel !== 'wechat' && order.channel !== 'alipay'))
     return order
   if (!channelState(order.channel as 'wechat' | 'alipay').fulfillment_available) return order
@@ -901,17 +1334,54 @@ export async function syncOrderFromChannel(
       eventId: `channel-query:${order.channel}:${order.biz_order_no}:${q.tradeNo ?? ''}`,
       type: 'payment.paid', appCode: PAY_APP_CODE, bizOrderNo: order.biz_order_no,
       paymentNo: order.payment_no ?? '', channel: order.channel,
-      channelTradeNo: q.tradeNo, amount_fen: order.amount_fen, paidAt: q.paidAt,
+      channelTradeNo: q.tradeNo, amountFen: order.amount_fen, paidAt: q.paidAt,
     }, db)
   } else if (q.status === 'closed') {
     applyPaymentEvent({
       eventId: `channel-query-closed:${order.channel}:${order.biz_order_no}`,
       type: 'payment.closed', appCode: PAY_APP_CODE, bizOrderNo: order.biz_order_no,
       paymentNo: order.payment_no ?? '', channel: order.channel,
-      channelTradeNo: q.tradeNo, amount_fen: order.amount_fen,
+      channelTradeNo: q.tradeNo, amountFen: order.amount_fen,
     }, db)
   }
   return getOrder(order.biz_order_no, db) ?? order
+}
+
+/** 显式关单：先查渠道防刚付款误关；渠道关单失败本地保持 pending 明示。 */
+export async function closeChannelOrder(order: OrderRow, db: DatabaseSync = useDb()): Promise<OrderRow> {
+  ensurePaymentSchema(db)
+  let fresh = getOrder(order.biz_order_no, db) ?? order
+  if (fresh.status === 'paid') throw createError({ statusCode: 409, message: '订单已支付，不能取消' })
+  if (fresh.status === 'closed' || fresh.status === 'expired') return fresh
+  if (expireOrderIfNeeded(fresh, db)) return getOrder(fresh.biz_order_no, db)!
+  if (fresh.channel === 'wechat' || fresh.channel === 'alipay') {
+    // 关单前查渠道：已支付转 paid 履约
+    fresh = await syncOrderFromChannel(fresh, db)
+    if (fresh.status === 'paid') throw createError({ statusCode: 409, message: '订单已支付，不能取消' })
+    if (fresh.status === 'closed' || fresh.status === 'expired') return fresh
+    if (channelState(fresh.channel).fulfillment_available) {
+      const tradeNo = fresh.payment_no || fresh.biz_order_no
+      try {
+        if (fresh.channel === 'wechat') {
+          const c = wechatCfg()
+          await wechatRequest('POST', `/v3/pay/transactions/out-trade-no/${encodeURIComponent(tradeNo)}/close`, { mchid: c.mch_id })
+        } else {
+          await alipayCallGateway('alipay.trade.close', { out_trade_no: tradeNo })
+        }
+      } catch (e: any) {
+        // 渠道侧无此交易（未打开收银台）可本地关；其余失败保持 pending
+        const msg = String(e?.message ?? e)
+        if (!/ACQ\.TRADE_NOT_EXIST|ORDER_NOT_EXIST|不存在/.test(msg))
+          throw createError({ statusCode: 502, message: `渠道关单失败，订单保持待支付：${msg.slice(0, 200)}` })
+      }
+    }
+  }
+  applyPaymentEvent({
+    eventId: `close:${fresh.biz_order_no}:${fresh.payment_no ?? ''}`,
+    type: 'payment.closed', appCode: PAY_APP_CODE, bizOrderNo: fresh.biz_order_no,
+    paymentNo: fresh.payment_no ?? '', channel: fresh.channel, amountFen: fresh.amount_fen,
+  }, db)
+  return getOrder(fresh.biz_order_no, db)!
 }
 
 /* ---------------------------------------------------------- 渠道回调履约 */
@@ -960,8 +1430,11 @@ export function handleWechatNotify(
   const paidFen = txn?.amount?.total
   if (!txn?.out_trade_no || !Number.isInteger(paidFen))
     throw createError({ statusCode: 400, message: '回调解密结果缺少 out_trade_no 或 amount.total' })
-  const order = getOrder(String(txn.out_trade_no), db)
+  const order = getOrderByTradeNo(String(txn.out_trade_no), db)
   if (!order) throw createError({ statusCode: 404, message: '业务订单不存在' })
+  if (txn.attach && String(txn.attach) !== (order.payment_no || order.biz_order_no)
+    && String(txn.attach) !== order.biz_order_no)
+    throw createError({ statusCode: 400, message: '回调透传与支付单不一致，拒绝履约' })
   return applyPaymentEvent({
     eventId: `wechat:${String(payload.id ?? txn.transaction_id ?? txn.out_trade_no)}`,
     type: 'payment.paid', appCode: PAY_APP_CODE, bizOrderNo: order.biz_order_no,
@@ -997,8 +1470,14 @@ export function handleAlipayNotify(
   const totalAmount = params.total_amount ?? ''
   if (!outTradeNo || !totalAmount)
     throw createError({ statusCode: 400, message: '回调缺少 out_trade_no 或 total_amount' })
-  const order = getOrder(outTradeNo, db)
+  const order = getOrderByTradeNo(outTradeNo, db)
   if (!order) throw createError({ statusCode: 404, message: '业务订单不存在' })
+  if (params.passback_params) {
+    let passback = params.passback_params
+    try { passback = decodeURIComponent(passback) } catch { /* 原样核对 */ }
+    if (passback !== (order.payment_no || order.biz_order_no) && passback !== order.biz_order_no)
+      throw createError({ statusCode: 400, message: '回调透传与支付单不一致，拒绝履约' })
+  }
   const paidFen = yuanToFen(totalAmount)
   const tradeStatus = String(params.trade_status ?? '')
   if (tradeStatus === 'WAIT_BUYER_PAY')
@@ -1046,6 +1525,20 @@ export type PaymentEvent = {
   appCode: string; bizOrderNo: string; paymentNo: string; channel: string
   channelTradeNo?: string; amountFen: number; paidAt?: string
   refundNo?: string; refundAmountFen?: number; occurredAt?: string
+  source?: 'callback' | 'query' | 'system' | 'operator' | 'mock' | 'reconciliation'
+}
+
+/** 契约事件 payload（下划线）→ 内部事件；历史驼峰只读兼容一版。 */
+export function paymentEventFromPayload(raw: any): PaymentEvent {
+  const ev = normalizePaymentEventPayload(raw)
+  if (!ev) throw createError({ statusCode: 400, message: '未知事件类型' })
+  return {
+    eventId: ev.event_id, type: ev.event_type, appCode: ev.app_code,
+    bizOrderNo: ev.biz_order_no, paymentNo: ev.payment_no, channel: String(ev.channel),
+    channelTradeNo: ev.channel_trade_no ?? undefined, amountFen: ev.amount_fen,
+    paidAt: ev.paid_at ?? undefined, refundNo: ev.refund_no,
+    refundAmountFen: ev.refund_amount_fen, occurredAt: ev.occurred_at,
+  }
 }
 
 /**
@@ -1066,7 +1559,7 @@ export function applyPaymentEvent(ev: PaymentEvent, db: DatabaseSync = useDb()) 
     throw createError({ statusCode: 400, message: '事件金额与订单快照不一致，拒绝履约' })
 
   let result = ''
-  db.exec('BEGIN')
+  db.exec('SAVEPOINT pay_event')
   try {
     if (ev.type === 'payment.paid') {
       if (order.status === 'paid') {
@@ -1083,7 +1576,8 @@ export function applyPaymentEvent(ev: PaymentEvent, db: DatabaseSync = useDb()) 
         let entitlementId = dup?.id ?? null
         if (!entitlementId) {
           const r = db.prepare('INSERT INTO entitlements(user_key, user_id, post_id, collection_id, grant_source, source_order_no) VALUES(?, ?, ?, ?, ?, ?)')
-            .run(order.user_key, orderUserId, order.post_id, order.collection_id, 'payment', order.biz_order_no)
+            .run(order.user_key, orderUserId, order.post_id, order.collection_id,
+              order.channel === 'mock' ? 'mock_payment' : 'payment', order.biz_order_no)
           entitlementId = Number(r.lastInsertRowid)
         } else if (orderUserId) {
           db.prepare('UPDATE entitlements SET user_id = COALESCE(user_id, ?) WHERE id = ?').run(orderUserId, entitlementId)
@@ -1091,16 +1585,41 @@ export function applyPaymentEvent(ev: PaymentEvent, db: DatabaseSync = useDb()) 
         db.prepare(
           `UPDATE pay_orders SET status = 'paid', payment_no = COALESCE(payment_no, ?),
              channel_trade_no = COALESCE(?, channel_trade_no), entitlement_id = ?,
+             paid_amount_fen = ?, fulfillment_status = 'fulfilled',
              paid_at = COALESCE(?, datetime('now')), updated_at = datetime('now') WHERE biz_order_no = ?`,
-        ).run(ev.paymentNo || null, ev.channelTradeNo ?? null, entitlementId, ev.paidAt ?? null, order.biz_order_no)
+        ).run(ev.paymentNo || null, ev.channelTradeNo ?? null, entitlementId, ev.amountFen, ev.paidAt ?? null, order.biz_order_no)
+        const paidOrder = getOrder(order.biz_order_no, db)!
+        upsertPaymentAttempt(db, paidOrder, 'paid')
+        appendLedger(db, {
+          biz_order_no: order.biz_order_no, payment_no: paidOrder.payment_no ?? ev.paymentNo,
+          entry_type: 'payment_paid', amount_fen: ev.amountFen, channel: order.channel,
+          checkout_kind: contractCheckoutKind(order.channel, (order as any).checkout_kind_snapshot) ?? '',
+          presentation: contractPresentation((order as any).presentation, order.channel) ?? '',
+          channel_trade_no: ev.channelTradeNo ?? paidOrder.channel_trade_no,
+          status_before: 'pending', status_after: 'paid',
+          source: ev.source ?? (order.channel === 'mock' ? 'mock' : 'callback'),
+          occurred_at: ev.paidAt ?? ev.occurredAt,
+          remark: order.channel === 'mock' ? '模拟支付，不计真实收入' : '',
+        })
         result = 'fulfilled'
       } else {
         result = `ignored_status_${order.status}`
       }
     } else if (ev.type === 'payment.closed') {
-      if (order.status === 'pending') {
-        db.prepare("UPDATE pay_orders SET status = 'closed', updated_at = datetime('now') WHERE biz_order_no = ?")
+      if (order.status === 'pending' || order.status === 'failed') {
+        db.prepare("UPDATE pay_orders SET status = 'closed', closed_at = datetime('now'), updated_at = datetime('now') WHERE biz_order_no = ?")
           .run(order.biz_order_no)
+        db.prepare("UPDATE pay_payments SET status = 'closed', updated_at = datetime('now') WHERE biz_order_no = ? AND status = 'pending'")
+          .run(order.biz_order_no)
+        appendLedger(db, {
+          biz_order_no: order.biz_order_no, payment_no: order.payment_no ?? ev.paymentNo,
+          entry_type: 'payment_closed', amount_fen: order.amount_fen, channel: order.channel,
+          checkout_kind: contractCheckoutKind(order.channel, (order as any).checkout_kind_snapshot) ?? '',
+          presentation: contractPresentation((order as any).presentation, order.channel) ?? '',
+          channel_trade_no: ev.channelTradeNo ?? null,
+          status_before: 'pending', status_after: 'closed',
+          source: ev.source ?? (order.channel === 'mock' ? 'mock' : 'callback'),
+        })
         result = 'closed'
       } else result = `ignored_status_${order.status}`
     } else {
@@ -1117,20 +1636,53 @@ export function applyPaymentEvent(ev: PaymentEvent, db: DatabaseSync = useDb()) 
         db.prepare(
           "UPDATE pay_refunds SET status = 'success', updated_at = datetime('now') WHERE refund_no = ?",
         ).run(ev.refundNo)
+        db.prepare("UPDATE pay_payments SET status = 'refunded', updated_at = datetime('now') WHERE biz_order_no = ? AND status = 'paid'")
+          .run(order.biz_order_no)
+        appendLedger(db, {
+          biz_order_no: order.biz_order_no, payment_no: order.payment_no ?? ev.paymentNo,
+          refund_no: ev.refundNo, entry_type: 'refund_succeeded',
+          amount_fen: ev.refundAmountFen as number, channel: order.channel,
+          checkout_kind: contractCheckoutKind(order.channel, (order as any).checkout_kind_snapshot) ?? '',
+          presentation: contractPresentation((order as any).presentation, order.channel) ?? '',
+          channel_trade_no: ev.channelTradeNo ?? order.channel_trade_no,
+          status_before: order.status, status_after: 'refunded',
+          source: ev.source ?? (order.channel === 'mock' ? 'mock' : 'callback'),
+          remark: order.channel === 'mock' ? '模拟退款，只回收权益' : '',
+        })
         result = 'refunded_entitlement_revoked'
       } else result = `ignored_status_${order.status}`
     }
+    const contractPayload = buildPaymentEvent({
+      event_id: ev.eventId, event_type: ev.type, app_code: 'official',
+      biz_order_no: ev.bizOrderNo, payment_no: ev.paymentNo ?? '',
+      intent_type: (order as any).intent_type ?? '', entry_source: (order as any).entry_source || 'unknown',
+      channel: order.channel,
+      checkout_kind: contractCheckoutKind(order.channel, (order as any).checkout_kind_snapshot) ?? '',
+      presentation: contractPresentation((order as any).presentation, order.channel) ?? '',
+      channel_trade_no: ev.channelTradeNo ?? order.channel_trade_no,
+      amount_fen: ev.amountFen,
+      paid_amount_fen: ev.type === 'payment.paid' ? ev.amountFen : null,
+      paid_at: ev.paidAt ?? null,
+      occurred_at: ev.occurredAt ?? new Date().toISOString(),
+      ...(ev.refundNo ? { refund_no: ev.refundNo, refund_amount_fen: ev.refundAmountFen, refunded_at: ev.occurredAt ?? new Date().toISOString() } : {}),
+    })
     db.prepare(
       `INSERT INTO pay_events(event_id, type, biz_order_no, payment_no, channel, amount_fen, refund_no, payload, result)
        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(ev.eventId, ev.type, ev.bizOrderNo, ev.paymentNo ?? '', ev.channel ?? '', ev.amountFen,
-      ev.refundNo ?? null, JSON.stringify(ev), result)
-    db.exec('COMMIT')
+      ev.refundNo ?? null, JSON.stringify(contractPayload), result)
+    db.exec('RELEASE pay_event')
   } catch (e) {
-    db.exec('ROLLBACK')
+    try { db.exec('ROLLBACK TO pay_event'); db.exec('RELEASE pay_event') } catch { /* ignore */ }
     throw e
   }
-  return { ok: true, duplicate: false, result, order: publicOrder(getOrder(order.biz_order_no, db)!) }
+  const fresh = getOrder(order.biz_order_no, db)!
+  const ownerId = (fresh as any).user_id
+  if (ownerId) emitPaymentOrderUpdated(ownerId, {
+    contract_version: CONTRACT_VERSION, app_code: PAY_APP_CODE,
+    biz_order_no: fresh.biz_order_no, status: fresh.status, updated_at: new Date().toISOString(),
+  })
+  return { ok: true, duplicate: false, result, order: publicOrder(fresh) }
 }
 
 /* ---------------------------------------------------------- 退款审核 */
@@ -1138,7 +1690,10 @@ export function applyPaymentEvent(ev: PaymentEvent, db: DatabaseSync = useDb()) 
 export function listOrders(db: DatabaseSync = useDb(), limit = 100) {
   ensurePaymentSchema(db)
   return (db.prepare('SELECT * FROM pay_orders ORDER BY id DESC LIMIT ?').all(limit) as OrderRow[])
-    .map((o) => ({ ...publicOrder(o), user_key: o.user_key, channel_trade_no: o.channel_trade_no }))
+    .map((o) => ({
+      ...publicOrder(o), user_key: o.user_key, channel_trade_no: o.channel_trade_no,
+      channel_label: o.channel === 'mock' ? '模拟支付' : paymentChannelLabel(o.channel),
+    }))
 }
 
 export function requestRefund(bizOrderNo: string, reason: string, requestedBy: string, db: DatabaseSync = useDb()) {
@@ -1157,6 +1712,12 @@ export function requestRefund(bizOrderNo: string, reason: string, requestedBy: s
       `INSERT INTO pay_refunds(refund_no, biz_order_no, payment_no, amount_fen, reason, status, requested_by)
        VALUES(?, ?, ?, ?, ?, 'pending_review', ?)`,
     ).run(refundNo, bizOrderNo, order.payment_no ?? '', order.amount_fen, reason.slice(0, 500), requestedBy)
+    appendLedger(db, {
+      biz_order_no: bizOrderNo, payment_no: order.payment_no ?? '', refund_no: refundNo,
+      entry_type: 'refund_created', amount_fen: order.amount_fen, channel: order.channel,
+      status_before: 'paid', status_after: 'paid',
+      source: order.channel === 'mock' ? 'mock' : 'operator', operator: requestedBy,
+    })
     return { refund_no: refundNo, status: 'pending_review', amount_fen: order.amount_fen, requires_review: true }
   }
   // 审核关闭：发起即按审核通过路径直执行（手工单回收权益，渠道单进入退款中等待渠道退款事件）
@@ -1189,11 +1750,23 @@ function executeApprovedRefund(
 ): { status: string; manual_settled: boolean; note?: string } {
   db.prepare("UPDATE pay_refunds SET status = 'approved', reviewed_by = ?, review_note = ?, updated_at = datetime('now') WHERE id = ?")
     .run(reviewer, note.slice(0, 500), refund.id)
-  if (order?.channel === 'manual') {
-    // 个人收款码单：管理员已线下退款，执行即回收权益（与 refunded 事件同一回收口径）
+  if (order?.channel === 'manual' || order?.channel === 'mock') {
+    // 历史手工单线下退款 / 模拟单只回收权益，不走渠道原路退回
     if (order.entitlement_id) db.prepare('DELETE FROM entitlements WHERE id = ?').run(order.entitlement_id)
     db.prepare("UPDATE pay_orders SET status = 'refunded', updated_at = datetime('now') WHERE biz_order_no = ?").run(order.biz_order_no)
     db.prepare("UPDATE pay_refunds SET status = 'success', updated_at = datetime('now') WHERE id = ?").run(refund.id)
+    db.prepare("UPDATE pay_payments SET status = 'refunded', updated_at = datetime('now') WHERE biz_order_no = ? AND status = 'paid'").run(order.biz_order_no)
+    appendLedger(db, {
+      biz_order_no: order.biz_order_no, payment_no: order.payment_no ?? '',
+      refund_no: refund.refund_no, entry_type: 'refund_succeeded',
+      amount_fen: refund.amount_fen, channel: order.channel,
+      checkout_kind: contractCheckoutKind(order.channel, (order as any).checkout_kind_snapshot) ?? '',
+      presentation: contractPresentation((order as any).presentation, order.channel) ?? '',
+      channel_trade_no: order.channel_trade_no,
+      status_before: 'paid', status_after: 'refunded',
+      source: order.channel === 'mock' ? 'mock' : 'operator', operator: reviewer,
+      remark: order.channel === 'mock' ? '模拟退款，只回收权益' : '历史手工单退款回收权益',
+    })
     return { status: 'success', manual_settled: true }
   }
   db.prepare("UPDATE pay_orders SET status = 'refunding', updated_at = datetime('now') WHERE biz_order_no = ?")

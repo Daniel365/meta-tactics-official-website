@@ -38,7 +38,11 @@ type ChannelTemplate = {
 type CheckoutChoice = { channel_type: string; channel_label: string; value: string; label: string; supported: boolean }
 type Payload = {
   channels: ChannelCard[]; general: ConfigItem[]
-  general_summary?: { payment_enabled: boolean; payment_manual_enabled: boolean; summary: string }
+  general_summary?: {
+    payment_enabled: boolean; payment_manual_enabled: boolean
+    cashier_enabled?: boolean; payment_mock_enabled?: boolean; is_production?: boolean
+    summary: string
+  }
   checkout_options: CheckoutOption[]; checkout_choices: CheckoutChoice[]; templates: ChannelTemplate[]
   config_field_labels: Record<string, string>
 }
@@ -546,7 +550,7 @@ const ACTION_LABEL: Record<string, string> = { update: '将更新', keep: '保�
       <header class="pay-card__head pay-card__head--row">
         <h2>通用配置</h2>
         <span v-if="data?.general_summary" class="pay-tag is-ok">{{ data.general_summary.summary }}</span>
-        <span class="pay-desc pay-desc--inline">真实支付总开关、手工开通、订单超时、退款审核与支付事件等通用设置；手工开通是现阶段主通道，与真实总开关无关。</span>
+        <span class="pay-desc pay-desc--inline">统一收银台、真实支付、模拟支付（仅非生产，生产强制关）、订单超时、退款审核与支付事件等通用设置；用户侧手工支付已删除，后台只保留管理员赠予/补开。</span>
         <Button class="pay-save" size="sm" :disabled="saving === 'general' || !generalDirty.length" @click="saveGeneral">
           <Loader2 v-if="saving === 'general'" class="animate-spin" />{{ saving === 'general' ? '保存中…' : `保存通用配置${generalDirty.length ? `（${generalDirty.length}）` : ''}` }}
         </Button>

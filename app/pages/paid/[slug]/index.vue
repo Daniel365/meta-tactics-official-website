@@ -57,7 +57,12 @@ type PostDetail = {
   unlocked: boolean; effective_access: 'free' | 'paid'; paid_source: 'post' | 'collection' | null
   price: number; duration: number; preview_seconds: number
   chapter_no: number | null
-  paywall: null | { post_price: number; collection: null | { slug: string; title: string; price: number }; hint: string }
+  paywall: null | {
+    post_price: number
+    collection: null | { id?: number; slug: string; title: string; price: number }
+    hint: string
+    checkout_entries?: { intent_type: string; collection_id?: string; post_id?: string; entry_token: string }[]
+  }
 }
 const { data: post, error: postErr, refresh: refreshPost } = await useFetch<PostDetail>(
   () => `/api/posts/${encodeURIComponent(current.value!.slug)}`,
@@ -104,11 +109,20 @@ watch([post, paidFull], async () => { await Promise.all([renderBody(), renderPre
 
 /* 在线支付档位：整部合集 / 只看这一篇，价格只展示、后端建单时核价 */
 const checkoutOptions = computed(() => {
-  const opts: { kind: 'collection' | 'post'; id: number; label: string; price_fen: number }[] = []
+  const opts: { kind: 'collection' | 'post'; id: number; label: string; price_fen: number; entry_token?: string }[] = []
+  const entries = post.value?.paywall?.checkout_entries ?? []
   if (post.value?.paywall?.collection && coll.value)
-    opts.push({ kind: 'collection', id: coll.value.id, label: '整部专题', price_fen: post.value.paywall.collection.price })
+    opts.push({
+      kind: 'collection', id: coll.value.id, label: '整部专题',
+      price_fen: post.value.paywall.collection.price,
+      entry_token: entries.find((e) => e.intent_type === 'paid_collection')?.entry_token,
+    })
   if (post.value?.paywall?.post_price && current.value)
-    opts.push({ kind: 'post', id: current.value.id, label: '只看这一篇', price_fen: post.value.paywall.post_price })
+    opts.push({
+      kind: 'post', id: current.value.id, label: '只看这一篇',
+      price_fen: post.value.paywall.post_price,
+      entry_token: entries.find((e) => e.intent_type === 'paid_post')?.entry_token,
+    })
   return opts
 })
 
@@ -307,10 +321,9 @@ useSeo(() => {
                 </li>
               </ul>
 
-              <!-- 在线支付收银台始终展示；渠道未开通时禁用明示，下方手工凭证通道保留 -->
+              <!-- 统一收银台：购买前登录，渠道未开通时禁用明示，不假下单 -->
               <PaidCheckout :options="checkoutOptions" @unlocked="onUnlocked" />
-              <PaidLogin @unlocked="onUnlocked" />
-              <p class="pd-wall__note">付款成功后自动解锁；已有购买凭证直接输入即可。</p>
+              <p class="pd-wall__note">付款成功后自动解锁，权益归登录账号所有。</p>
             </div>
           </div>
         </template>

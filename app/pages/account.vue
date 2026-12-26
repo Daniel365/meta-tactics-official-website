@@ -1,4 +1,11 @@
+
 <script setup lang="ts">
+import PayButton from '../../packages/shared/payment-ui/PayButton.vue'
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  pending: '待支付', paid: '已支付', closed: '已关闭', expired: '已过期',
+  refunding: '退款中', refunded: '已退款',
+}
+function yuan(fen: number) { return `¥${(fen / 100).toFixed(2)}` }
 const { subject, refresh, logout, isUser } = useIdentity()
 await refresh()
 if (!isUser.value) await navigateTo('/login?redirect=/account')
@@ -17,7 +24,10 @@ async function signOut() { await logout(); await navigateTo('/') }
 <section class="account-card"><h2>我的书架</h2><p v-if="!library.entitlements?.length">还没有已购内容。</p>
 <ul><li v-for="e in library.entitlements" :key="e.id"><NuxtLink v-if="e.collection_slug" :to="`/paid/${e.collection_slug}`">{{ e.collection_title }}</NuxtLink><span v-else>{{ e.post_title || '单篇内容' }}</span></li></ul></section>
 <section class="account-card"><h2>我的订单</h2><p v-if="!orders.orders?.length">还没有订单。</p>
-<ul><li v-for="o in orders.orders" :key="o.biz_order_no">{{ o.subject }} · {{ o.status }} · {{ o.biz_order_no }}</li></ul></section>
+<ul><li v-for="o in orders.orders" :key="o.biz_order_no">
+{{ o.subject }} · {{ ORDER_STATUS_LABELS[o.status] || o.status }}<template v-if="o.is_mock"> · 模拟支付</template> · {{ yuan(o.amount_fen) }} · {{ o.biz_order_no }}
+<PayButton v-if="o.status === 'pending'" :intent="{ intent_type: 'resume_order', biz_order_no: o.biz_order_no }" label="继续支付" @result="() => refreshNuxtData()" />
+</li></ul></section>
 <section class="account-card"><h2>收藏</h2><p v-if="!bookmarks.bookmarks?.length">还没有收藏。</p>
 <ul><li v-for="b in bookmarks.bookmarks" :key="b.post_id">{{ b.title || b.post_id }}</li></ul></section>
 <section class="account-card"><h2>阅读进度</h2><p v-if="!progress.reading_progress?.length">还没有阅读进度。</p>

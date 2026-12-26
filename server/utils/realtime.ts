@@ -16,10 +16,12 @@
  * /socket.io/（polling 走 handler，websocket 走 Nitro 实验性 websocket peer）。
  * 需要 nuxt.config 里 nitro.features.websocket = true。
  */
+import { createHash } from 'node:crypto'
 import { Server as Engine } from 'engine.io'
 import { Server, type Namespace, type Socket } from 'socket.io'
 import { sessionUsernameFromCookieHeader } from './auth'
 import { cfgString } from './config'
+import { useDb } from './db'
 
 /** 单管理员同时连接上限（多标签页够用，防刷连接） */
 const MAX_CONNECTIONS_PER_ADMIN = 10
@@ -44,6 +46,7 @@ type RealtimeState = {
   io: Server | null
   engine: Engine | null
   admin: Namespace | null
+  user: Namespace | null
   nitroApp: unknown
   conns: Map<string, ConnInfo>
   byPrincipal: Map<string, Set<string>>
@@ -54,7 +57,7 @@ const G = globalThis as unknown as RealtimeGlobals
 
 function state(): RealtimeState {
   if (!G.__wikiRealtime) {
-    G.__wikiRealtime = { io: null, engine: null, admin: null, nitroApp: null, conns: new Map(), byPrincipal: new Map() }
+    G.__wikiRealtime = { io: null, engine: null, admin: null, user: null, nitroApp: null, conns: new Map(), byPrincipal: new Map() }
   }
   return G.__wikiRealtime
 }
@@ -216,6 +219,32 @@ export function initRealtime(
     })
   })
 
+  // 普通用户 namespace：收银台 payment.order_updated 推送（只带定位，前端收到后查单确认）
+  const userNs = io.of('/user')
+  userNs.use((socket, next) => {
+    const headers = socket.handshake.headers
+    if (!isAllowedSocketOrigin(headers.origin, headers.host)) return next(new Error('FORBIDDEN_ORIGIN'))
+    const cookie = String(headers.cookie ?? '')
+    const sid = cookie.split(';').map((p) => p.trim()).find((p) => p.startsWith('official_user_sid='))?.slice('official_user_sid='.length)
+    if (!sid) return next(new Error('UNAUTHENTICATED'))
+    try {
+      const hash = createHash('sha256').update(decodeURIComponent(sid)).digest('hex')
+      const row = useDb().prepare(
+        `SELECT u.id FROM user_sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.session_hash = ? AND s.revoked_at IS NULL AND s.expires_at > datetime('now') AND u.status = 'active'`,
+      ).get(hash) as { id: number } | undefined
+      if (!row) return next(new Error('UNAUTHENTICATED'))
+      socket.data.user_id = row.id
+      next()
+    } catch {
+      next(new Error('UNAUTHENTICATED'))
+    }
+  })
+  userNs.on('connection', (socket) => {
+    void socket.join(`principal:user:${socket.data.user_id}`)
+  })
+  st.user = userNs
+
   // 路由注册不在这里做：plugin 里 router.use 的 handler 带不上 __websocket__，
   // Nitro 的升级路由收录不到（实测 websocket 升级落到普通 handler 被 engine 400）。
   // /socket.io 入口改走 server/routes/socket.io.ts 扫描路由，委托下面两个函数。
@@ -274,6 +303,15 @@ function emitPresence(username: string) {
     totalConnections: st.conns.size,
     at: new Date().toISOString(),
   })
+}
+
+/** 收银台订单变更推送：payload 只带定位信息，前端必须查单确认（契约 §7.1）。 */
+export function emitPaymentOrderUpdated(userId: number, payload: {
+  contract_version: string; app_code: string; biz_order_no: string; status: string; updated_at: string
+}): void {
+  try {
+    state().user?.to(`principal:user:${userId}`).emit('payment.order_updated', payload)
+  } catch { /* 实时层未就绪时轮询兜底 */ }
 }
 
 export function emitToAdmins(event: string, payload: unknown): void {

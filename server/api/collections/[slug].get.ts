@@ -1,4 +1,6 @@
+
 import { getCollectionBySlug, collectionToc, listSeries } from '../../utils/content'
+import { issueCheckoutEntry } from '../../utils/payment-checkout'
 
 /** 合集详情：简介 + 有序目录（每章带 access / type / 时长 / effectiveAccess）。
  * 章程 v5 三级目录：series 分组（系列 → 章）+ ungrouped（直挂合集根的章）；
@@ -28,6 +30,13 @@ export default defineEventHandler((event) => {
   const ungrouped = toc.filter((post) => !post.series_id || !publishedSeriesIds.has(post.series_id))
   return {
     ...c,
+    checkout_entry: c.access === 'paid' && c.price > 0 ? {
+      intent_type: 'paid_collection', collection_id: String(c.id),
+      ...issueCheckoutEntry(event, {
+        entry_source: 'collection_detail_purchase', intent_type: 'paid_collection',
+        subject_type: 'collection', subject_id: c.id,
+      }),
+    } : null,
     posts: toc,
     series,
     ungrouped,

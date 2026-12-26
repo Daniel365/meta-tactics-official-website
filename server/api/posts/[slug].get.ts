@@ -1,5 +1,6 @@
-import { getPostBySlug, getCollectionById, getSeriesById, effectiveAccess, buildPreview, hasEntitlement } from '../../utils/content'
-import { buyerKey } from '../../utils/buyer'
+
+import { getPostBySlug, getCollectionById, getSeriesById, effectiveAccess, buildPreview } from '../../utils/content'
+import { issueCheckoutEntry } from '../../utils/payment-checkout'
 import { currentUser, hasUserEntitlement } from '../../utils/identity'
 import { postCanonicalPath } from '../../utils/seo'
 
@@ -12,10 +13,7 @@ export default defineEventHandler((event) => {
   const series = post.series_id ? getSeriesById(post.series_id) : undefined
   const ea = effectiveAccess(post)
   const user = currentUser(event)
-  const key = buyerKey(event)
-  const unlocked = ea.paid
-    ? Boolean((user && hasUserEntitlement(user.id, post)) || (key && hasEntitlement(key, post)))
-    : true
+  const unlocked = ea.paid ? Boolean(user && hasUserEntitlement(user.id, post)) : true
   const base = {
     id: post.id, slug: post.slug, title: post.title, summary: post.summary,
     board: post.board, type: post.type, access: post.access,
@@ -37,9 +35,26 @@ export default defineEventHandler((event) => {
     ...base, body: '', media_url: '', preview,
     paywall: {
       post_price: post.price,
-      collection: coll && coll.access === 'paid' ? { slug: coll.slug, title: coll.title, price: coll.price } : null,
+      collection: coll && coll.access === 'paid' ? { id: coll.id, slug: coll.slug, title: coll.title, price: coll.price } : null,
       hint: user ? '当前账号未解锁本篇，购买后自动开通' : '登录后购买，权益归账号所有',
       login_required: !user,
+      // 服务端签发的入口上下文（前端只原样持有 entry_token，不自报 entry_source）
+      checkout_entries: [
+        ...(coll && coll.access === 'paid' && coll.price > 0 ? [{
+          intent_type: 'paid_collection', collection_id: String(coll.id),
+          ...issueCheckoutEntry(event, {
+            entry_source: 'paid_wall_collection', intent_type: 'paid_collection',
+            subject_type: 'collection', subject_id: coll.id,
+          }),
+        }] : []),
+        ...(post.price > 0 ? [{
+          intent_type: 'paid_post', post_id: String(post.id),
+          ...issueCheckoutEntry(event, {
+            entry_source: 'paid_wall_post', intent_type: 'paid_post',
+            subject_type: 'post', subject_id: post.id,
+          }),
+        }] : []),
+      ],
     },
   }
 })

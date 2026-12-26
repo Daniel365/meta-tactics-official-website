@@ -1,313 +1,88 @@
 <script setup lang="ts">
 /**
- * 在线支付收银台（PAY4）：选商品档位 + 登录后微信/支付宝建单。
- *
- * - 渠道可用性以 /api/paid/channels 为准：入口始终展示（选档位/选渠道），
- *   未开通时渠道与支付按钮禁用并明示，不假下单；用户侧手工支付已删除。
- * - 金额只展示、后端核价：前端不传金额，建单后以订单快照金额为准。
- * - 按渠道 + 结算方式分发呈现：微信扫码展示二维码并轮询订单；支付宝官方支付跳转收银台、当面付展示二维码（新开页保留本页轮询，
- *   同页跳转回来也能凭 sessionStorage 恢复轮询）。
- * - 履约只认服务端订单 paid（验签回调/主动查单），paid 后通知父组件解锁。
+ * 付费墙购买入口（P2 薄层）：档位卡展示商品与价格（后端报价为准），
+ * 购买按钮只写业务动作、不展示金额，点击打开统一收银台（CashierHost）。
+ * entry_token 由服务端随付费墙响应签发，前端原样持有、不自报 entry_source。
  */
+import PayButton from '../../packages/shared/payment-ui/PayButton.vue'
+import type { CashierIntent, CashierResult } from '../../packages/shared/payment-client/index.ts'
+
 type CheckoutOption = {
   kind: 'collection' | 'post'
   id: number
   label: string
   price_fen: number
+  entry_token?: string
 }
-type ChannelState = {
-  channel: string; name?: string; available: boolean
-  checkout_kind?: string; checkout_label?: string
-  presentation?: 'qr' | 'redirect' | null; presentation_label?: string | null
-  checkout_supported?: boolean
-}
-type OrderResp = {
-  biz_order_no: string; status: string; amount_fen: number; subject: string
-  expires_at: string | null; channel_sync_error?: string | null
-  payment?: { channel: string; checkout_kind?: string; checkout_label?: string; presentation?: 'qr' | 'redirect'; mode: 'qr' | 'redirect'; code_url?: string; redirect_url?: string } | null
-}
-
 const props = defineProps<{ options: CheckoutOption[] }>()
-const { isUser, refresh: refreshIdentity } = useIdentity()
-const { track, flush } = useAnalytics()
-const route = useRoute()
-onMounted(() => { refreshIdentity(); track({ event_type: 'paywall_view', entry_source: 'paid_wall' }); flush() })
 const emit = defineEmits<{ unlocked: [] }>()
-
-/* SSR 就取渠道状态，付费墙首屏即有收银台入口，不等客户端挂载 */
-type ChannelsResp = {
-  channels: ChannelState[]; payment_enabled?: boolean
-}
-const { data: channelsData } = await useFetch<ChannelsResp>('/api/paid/channels', {
-  key: 'paid-channels',
-  default: () => ({ channels: [] as ChannelState[] }),
-})
-const channels = computed<ChannelState[]>(() => channelsData.value?.channels ?? [])
-const available = computed(() => channels.value.filter((c) => c.available))
-/* 未开通也展示微信扫码/支付宝跳转两档（禁用），让入口形态完整、不误以为没有收银台 */
-const displayChannels = computed<ChannelState[]>(() =>
-  available.value.length
-    ? available.value
-    : [
-        { channel: 'wechat', name: '微信支付', checkout_label: 'Native二维码', presentation: 'qr', presentation_label: '扫码付款', available: false },
-        { channel: 'alipay', name: '支付宝', checkout_label: '官方支付', presentation: 'redirect', presentation_label: '跳转付款', available: false },
-      ],
-)
-const channel = ref('wechat')
-const selectedChannel = computed(() => displayChannels.value.find((c) => c.channel === channel.value))
-const channelButtonLabel = (c: ChannelState) => {
-  const name = c.name || (c.channel === 'wechat' ? '微信支付' : c.channel === 'alipay' ? '支付宝' : '在线支付')
-  return c.checkout_label && !c.checkout_label.startsWith(name) ? `${name} · ${c.checkout_label}` : (c.checkout_label || name)
-}
-const optionIdx = ref(0)
-const busy = ref(false)
+const { track, flush } = useAnalytics()
 const msg = ref('')
-const order = ref<OrderResp | null>(null)
-const codeUrl = ref('')
-const redirectUrl = ref('')
-const paid = ref(false)
-let pollTimer: ReturnType<typeof setInterval> | null = null
-let idempotency_key = ''
 
-const PENDING_KEY = 'paid-checkout-pending'
+onMounted(() => {
+  track({ event_type: 'paywall_view', entry_source: 'paid_wall' })
+  flush()
+})
 
+function intentOf(o: CheckoutOption): CashierIntent {
+  return o.kind === 'collection'
+    ? { intent_type: 'paid_collection', collection_id: String(o.id), entry_token: o.entry_token }
+    : { intent_type: 'paid_post', post_id: String(o.id), entry_token: o.entry_token }
+}
 function yuan(fen: number) {
   return `¥${(fen / 100).toFixed(fen % 100 === 0 ? 0 : 2)}`
 }
-const selected = computed(() => props.options[optionIdx.value] ?? props.options[0])
-
-onMounted(() => {
-  const first = available.value[0]
-  if (first) channel.value = first.channel
-  // 支付宝同页跳转回来：恢复未完成订单的轮询
-  try {
-    const saved = sessionStorage.getItem(PENDING_KEY)
-    if (saved) {
-      const p = JSON.parse(saved) as { biz_order_no: string }
-      if (p.biz_order_no) {
-        order.value = { biz_order_no: p.biz_order_no, status: 'pending', amount_fen: 0, subject: '', expires_at: null }
-        msg.value = '正在确认支付结果…'
-        startPolling()
-        void pollOnce()
-      }
-    }
-  } catch { /* sessionStorage 不可用时忽略 */ }
-})
-onBeforeUnmount(stopPolling)
-
-function stopPolling() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
-}
-function startPolling() {
-  stopPolling()
-  pollTimer = setInterval(() => { void pollOnce() }, 3000)
-}
-
-async function onPaid() {
-  stopPolling()
-  paid.value = true
-  try { sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
-  msg.value = '支付成功，正在解锁…'
-  emit('unlocked')
-}
-
-async function pollOnce() {
-  if (!order.value || paid.value) return
-  try {
-    const r = await $fetch<OrderResp>(
-      `/api/paid/orders/${encodeURIComponent(order.value.biz_order_no)}`,
-    )
-    order.value = { ...order.value, ...r }
-    if (r.status === 'paid') { await onPaid(); return }
-    if (r.status === 'closed' || r.status === 'failed') {
-      stopPolling()
-      try { sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
-      msg.value = '订单已失效，请重新下单。'
-      order.value = null; codeUrl.value = ''; redirectUrl.value = ''; idempotency_key = ''
-      return
-    }
-    if (r.expires_at && Date.now() > new Date(r.expires_at).getTime()) {
-      stopPolling()
-      msg.value = '订单已过期，如已付款请稍等片刻刷新；未付款请重新下单。'
-      return
-    }
-    msg.value = r.channel_sync_error
-      ? `等待支付确认（查单暂未通：${r.channel_sync_error}）…`
-      : '等待支付确认，付款后将自动解锁…'
-  } catch (e: any) {
-    // 网络抖动不停止轮询，只明示
-    msg.value = `查询订单状态失败，正在重试：${e?.data?.message || '网络异常'}`
+function onResult(result: CashierResult) {
+  if (result.status === 'paid') {
+    msg.value = '支付成功，正在解锁…'
+    emit('unlocked')
+  } else if (result.status === 'unknown') {
+    msg.value = '支付结果确认中，请勿重复支付；稍后可在我的账号查看订单。'
+  } else if (result.status === 'expired') {
+    msg.value = '订单已过期，未扣款，可重新购买。'
   }
-}
-
-async function submit() {
-  await refreshIdentity()
-  if (!isUser.value) {
-    track({ event_type: 'purchase_click', entry_source: 'paid_wall' }); flush()
-    await navigateTo(`/login?redirect=${encodeURIComponent(route.fullPath)}&entry_source=paid_wall`)
-    return
-  }
-  if (!selected.value) return
-  busy.value = true; msg.value = ''
-  if (!idempotency_key)
-    idempotency_key = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  try {
-    const r = await $fetch<OrderResp>('/api/paid/orders', {
-      method: 'POST',
-      body: {
-        intent_type: selected.value.kind === 'collection' ? 'paid_collection' : 'paid_post',
-        entry_source: 'paid_wall',
-        channel: channel.value,
-        collection_id: selected.value.kind === 'collection' ? selected.value.id : undefined,
-        post_id: selected.value.kind === 'post' ? selected.value.id : undefined,
-        idempotency_key,
-        return_path: window.location.pathname,
-      },
-    })
-    order.value = r
-    if (r.status === 'paid') { await onPaid(); return }
-    codeUrl.value = r.payment?.code_url ?? ''
-    redirectUrl.value = r.payment?.redirect_url ?? ''
-    if (!codeUrl.value && !redirectUrl.value) {
-      msg.value = '订单已创建但未拿到支付参数，请稍后重试或联系站长。'
-      return
-    }
-    try {
-      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ biz_order_no: r.biz_order_no }))
-    } catch { /* ignore */ }
-    // 呈现由后端按渠道 + 结算方式分发：扫码出二维码，跳转给付款链接
-    msg.value = (r.payment?.presentation ?? r.payment?.mode) === 'qr'
-      ? '请扫码付款，付款后将自动解锁…'
-      : '点击下方按钮前往付款，付款后将自动解锁…'
-    startPolling()
-  } catch (e: any) {
-    msg.value = e?.data?.message || '下单失败，请稍后重试'
-    // 下单失败的幂等键已对应 failed 单，重试必须换新键
-    idempotency_key = ''
-    order.value = null; codeUrl.value = ''; redirectUrl.value = ''
-  } finally {
-    busy.value = false
-  }
-}
-
-function resetOrder() {
-  stopPolling()
-  order.value = null; codeUrl.value = ''; redirectUrl.value = ''
-  idempotency_key = ''; msg.value = ''
-  try { sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
 }
 </script>
 
 <template>
   <div v-if="options.length" class="pd-checkout">
-    <p class="pd-checkout__title">在线支付</p>
-    <p v-if="!available.length && !order" class="pd-checkout__closed">支付尚未开通，暂时不能付款；可先登录收藏，支付开通后在这里购买。</p>
-
-    <div v-if="options.length > 1 && !order" class="pd-checkout__opts" role="radiogroup" aria-label="购买档位">
-      <button
-        v-for="(o, i) in options"
-        :key="`${o.kind}-${o.id}`"
-        type="button"
-        class="pd-checkout__opt"
-        :class="{ 'is-on': optionIdx === i }"
-        role="radio"
-        :aria-checked="optionIdx === i"
-        @click="optionIdx = i"
-      >
-        <span>{{ o.label }}</span>
-        <strong>{{ yuan(o.price_fen) }}</strong>
-      </button>
+    <p class="pd-checkout__title">购买解锁</p>
+    <div class="pd-checkout__opts">
+      <div v-for="o in options" :key="`${o.kind}-${o.id}`" class="pd-checkout__opt">
+        <div class="pd-checkout__meta">
+          <span>{{ o.label }}</span>
+          <strong>{{ yuan(o.price_fen) }}</strong>
+        </div>
+        <PayButton
+          :intent="intentOf(o)"
+          :label="o.kind === 'collection' ? '购买合集' : '购买单篇'"
+          @result="onResult"
+        />
+      </div>
     </div>
-
-    <template v-if="!order">
-      <div class="pd-checkout__channels" role="radiogroup" aria-label="支付方式">
-        <button
-          v-for="c in displayChannels"
-          :key="c.channel"
-          type="button"
-          class="pd-checkout__channel"
-          :class="[`is-${c.channel}`, { 'is-on': channel === c.channel }]"
-          role="radio"
-          :aria-checked="channel === c.channel"
-          :disabled="busy || c.available === false"
-          @click="channel = c.channel"
-        >
-          {{ channelButtonLabel(c) }}
-        </button>
-      </div>
-      <button type="button" class="pd-checkout__pay" :disabled="busy || available.length === 0" @click="submit">
-        {{ available.length === 0 ? '支付尚未开通' : busy ? '下单中…' : isUser ? '确认支付' : '登录后购买' }}
-      </button>
-    </template>
-
-    <template v-else>
-      <p class="pd-checkout__order">
-        订单 {{ order.biz_order_no }}<template v-if="order.amount_fen"> · {{ yuan(order.amount_fen) }}</template>
-      </p>
-      <div v-if="codeUrl && !paid" class="pd-checkout__qr">
-        <QrCode :value="codeUrl" :size="200" />
-        <p>{{ selectedChannel?.channel === 'wechat' ? '打开微信扫一扫付款' : '扫码付款' }}</p>
-      </div>
-      <a
-        v-if="redirectUrl && !paid"
-        class="pd-checkout__pay pd-checkout__pay--link"
-        :href="redirectUrl"
-        target="_blank"
-        rel="noopener"
-      >前往{{ selectedChannel?.name || '支付渠道' }}付款</a>
-      <div v-if="!paid" class="pd-checkout__actions">
-        <button type="button" class="pd-checkout__ghost" @click="pollOnce">我已支付，刷新状态</button>
-        <button type="button" class="pd-checkout__ghost" @click="resetOrder">重新下单</button>
-      </div>
-    </template>
-
-    <p v-if="msg" class="pd-checkout__msg" :class="{ 'is-ok': paid }">{{ msg }}</p>
+    <p class="pd-checkout__hint">登录后购买，权益归账号所有；支付方式在收银台选择。</p>
+    <p v-if="msg" class="pd-checkout__msg">{{ msg }}</p>
   </div>
 </template>
 
 <style scoped>
 .pd-checkout {
-  margin: 18px 0 6px;
-  padding: 16px;
+  margin: 18px 0 6px; padding: 16px; text-align: left;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, currentColor 4%, transparent);
-  text-align: left;
+  border-radius: 14px; background: color-mix(in srgb, currentColor 4%, transparent);
 }
 .pd-checkout__title { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
-.pd-checkout__closed { margin: 0 0 12px; font-size: 13px; line-height: 1.6; opacity: 0.75; }
-.pd-checkout__channel:disabled { opacity: 0.45; cursor: not-allowed; }
-.pd-checkout__opts { display: grid; gap: 8px; margin-bottom: 12px; }
+.pd-checkout__opts { display: grid; gap: 10px; }
 .pd-checkout__opt {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 10px 12px; border-radius: 10px; cursor: pointer;
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  background: transparent; color: inherit; font-size: 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 12px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
 }
-.pd-checkout__opt.is-on { border-color: #1677ff; box-shadow: 0 0 0 1px #1677ff inset; }
-.pd-checkout__channels { display: flex; gap: 8px; margin: 12px 0; }
-.pd-checkout__channel {
-  flex: 1; padding: 10px 12px; border-radius: 10px; cursor: pointer; font-size: 14px;
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  background: transparent; color: inherit;
+.pd-checkout__meta { display: grid; gap: 4px; font-size: 14px; }
+.pd-checkout__meta strong { font-size: 17px; }
+.pd-checkout__hint { margin: 12px 0 0; font-size: 12px; line-height: 1.6; opacity: .68; }
+.pd-checkout__msg { margin: 10px 0 0; font-size: 13px; line-height: 1.6; }
+@media (max-width: 560px) {
+  .pd-checkout__opt { align-items: stretch; flex-direction: column; }
 }
-.pd-checkout__channel.is-wechat.is-on { border-color: #07c160; box-shadow: 0 0 0 1px #07c160 inset; }
-.pd-checkout__channel.is-alipay.is-on { border-color: #1677ff; box-shadow: 0 0 0 1px #1677ff inset; }
-.pd-checkout__pay {
-  width: 100%; padding: 12px; border: 0; border-radius: 10px; cursor: pointer;
-  background: #1677ff; color: #fff; font-size: 15px; font-weight: 600;
-}
-.pd-checkout__pay:disabled { opacity: 0.6; cursor: wait; }
-.pd-checkout__pay--link { display: block; box-sizing: border-box; text-align: center; text-decoration: none; }
-.pd-checkout__order { margin: 0 0 12px; font-size: 13px; opacity: 0.75; word-break: break-all; }
-.pd-checkout__qr { display: grid; justify-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; }
-.pd-checkout__qr p { margin: 0; opacity: 0.75; }
-.pd-checkout__actions { display: flex; gap: 8px; margin-top: 12px; }
-.pd-checkout__ghost {
-  flex: 1; padding: 9px 10px; border-radius: 10px; cursor: pointer; font-size: 13px;
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  background: transparent; color: inherit;
-}
-.pd-checkout__msg { margin: 12px 0 0; font-size: 13px; line-height: 1.6; }
-.pd-checkout__msg.is-ok { color: #07c160; }
 </style>

@@ -54,6 +54,7 @@ useHead({
     <SiteWeb v-if="showSiteWeb" />
     <SiteHeader v-if="chrome" />
     <AppToaster />
+    <OfficialCashierHost v-if="!route.path.startsWith('/admin')" />
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>

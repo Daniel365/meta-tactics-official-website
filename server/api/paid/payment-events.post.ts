@@ -1,4 +1,4 @@
-import { applyPaymentEvent, verifyEventSignature, PAY_SIGNATURE_HEADER, PAY_TIMESTAMP_HEADER } from '../../utils/payment'
+import { applyPaymentEvent, paymentEventFromPayload, verifyEventSignature, PAY_SIGNATURE_HEADER, PAY_TIMESTAMP_HEADER } from '../../utils/payment'
 import { cfgString } from '../../utils/config'
 
 /**
@@ -17,5 +17,5 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, message: '事件验签失败' })
   let payload: any
   try { payload = JSON.parse(raw) } catch { throw createError({ statusCode: 400, message: '事件不是合法 JSON' }) }
-  return applyPaymentEvent(payload)
+  return applyPaymentEvent(paymentEventFromPayload(payload))
 })

@@ -1,0 +1,13 @@
+{
+  "name": "@meta/payment-shared",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "元弈统一收银台共享层（契约 1.2）：payment-client / payment-core / payment-ui，三仓同版本、禁止单项目分叉",
+  "exports": {
+    "./payment-client": "./payment-client/index.ts",
+    "./payment-client/fixtures": "./payment-client/fixtures.ts",
+    "./payment-core": "./payment-core/index.ts",
+    "./payment-ui/*": "./payment-ui/*"
+  }
+}
