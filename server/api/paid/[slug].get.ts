@@ -1,23 +1,19 @@
 import { getPostBySlug, hasEntitlement, listEntitlements } from '../../utils/content'
-import { requireBuyer } from '../../utils/buyer'
+import { buyerKey } from '../../utils/buyer'
+import { currentUser, hasUserEntitlement } from '../../utils/identity'
 
-/** 解锁后取全文 / 媒体源。校验 entitlement 通过才下发，这是唯一的付费内容出口。 */
+/** 解锁后取全文：注册用户权益或历史凭证权益任一通过才下发。 */
 export default defineEventHandler((event) => {
-  const key = requireBuyer(event)
   const slug = getRouterParam(event, 'slug') as string
   const post = getPostBySlug(slug)
   if (!post || post.status !== 'published') throw createError({ statusCode: 404, message: '文章不存在' })
-
-  if (!hasEntitlement(key, post)) {
-    throw createError({ statusCode: 403, message: '尚未解锁该内容' })
-  }
+  const user = currentUser(event)
+  const key = buyerKey(event)
+  const unlocked = Boolean((user && hasUserEntitlement(user.id, post)) || (key && hasEntitlement(key, post)))
+  if (!unlocked) throw createError({ statusCode: user || key ? 403 : 401, message: user || key ? '尚未解锁该内容' : '请先登录' })
   return {
-    slug: post.slug,
-    title: post.title,
-    type: post.type,
-    body: post.body,
-    mediaUrl: post.media_url,
-    duration: post.duration,
-    expiresHint: (listEntitlements(key) as any[]).find((e) => e.expiresAt)?.expiresAt ?? null,
+    slug: post.slug, title: post.title, type: post.type, body: post.body,
+    media_url: post.media_url, duration: post.duration,
+    expires_hint: key ? ((listEntitlements(key) as any[]).find((e) => e.expires_at)?.expires_at ?? null) : null,
   }
 })

@@ -1,0 +1,26 @@
+<script setup lang="ts">
+const origin = siteOrigin()
+useSeo({ title: '关于元弈', description: '元弈是 Daniel 的 AI 内容创作、知识库、技术分享与知识付费站点。', canonical_path: '/about', json_ld: organizationJsonLd(origin) })
+</script>
+<template><main class="plain-page"><p><NuxtLink to="/">← 回首页</NuxtLink></p>
+<h1>关于元弈</h1>
+<p>元弈记录 AI 内容创作系统、产品实践与增长方法：知识库沉淀专题，技术分享公开一手实践，知识付费提供成体系的合集与课程。</p>
+<p>站长是 <NuxtLink to="/author/daniel">Daniel</NuxtLink>。公开内容可被搜索与 AI 搜索引用；付费正文只对已购用户开放，不进公开页面与结构化数据。</p>
+<h2>内容入口</h2><ul><li><NuxtLink to="/wiki">知识库</NuxtLink></li><li><NuxtLink to="/tech">技术分享</NuxtLink></li><li><NuxtLink to="/paid">知识付费</NuxtLink></li></ul>
+</main></template>
+<style scoped>
+.auth-page{min-height:100vh;display:grid;place-items:center;padding:32px 16px;font-size:14px}
+.auth-card{width:min(420px,100%);padding:28px;border:1px solid var(--border,#ddd);border-radius:20px;background:var(--card,rgba(255,255,255,.72));backdrop-filter:blur(18px)}
+.auth-card h1{font-size:24px;margin:0 0 8px}.auth-sub{opacity:.72;line-height:1.7;margin:0 0 20px}
+.auth-form{display:grid;gap:14px}.auth-form label{display:grid;gap:6px}
+.auth-form input{height:42px;border:1px solid var(--border,#ddd);border-radius:12px;padding:0 12px;background:transparent;color:inherit;font-size:14px}
+.auth-btn{height:44px;border:0;border-radius:12px;background:#0075ff;color:#fff;cursor:pointer;font-size:14px}
+.auth-btn:disabled{opacity:.55;cursor:wait}.auth-links{display:flex;justify-content:space-between;gap:12px;margin-top:16px}
+.auth-error{color:#c0392b;line-height:1.6}.auth-ok{color:#16803c;line-height:1.6}
+.account-page{max-width:1080px;margin:0 auto;padding:40px 16px 80px;font-size:14px}
+.account-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.account-card{padding:20px;border:1px solid var(--border,#ddd);border-radius:18px;background:var(--card,rgba(255,255,255,.66));backdrop-filter:blur(16px)}
+.account-card h2{font-size:17px;margin:0 0 12px}.account-card li{margin:8px 0;line-height:1.6}
+.plain-page{max-width:820px;margin:0 auto;padding:56px 16px 90px;font-size:15px;line-height:1.9}
+.plain-page h1{font-size:36px;line-height:1.25}
+</style>

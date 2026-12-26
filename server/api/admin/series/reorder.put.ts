@@ -4,7 +4,7 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<{ collectionId?: unknown; order?: unknown }>(event)
   const order = Array.isArray(body?.order) ? body.order.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []
   if (!order.length) throw createError({ statusCode: 400, message: 'order 不能为空' })
-  const collectionId = Number(body?.collectionId) || null
+  const collectionId = Number(body?.collection_id) || null
   const db = useDb()
   const upd = collectionId
     ? db.prepare("UPDATE series SET sort = ?, updated_at = datetime('now') WHERE id = ? AND collection_id = ?")

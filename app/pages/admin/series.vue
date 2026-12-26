@@ -42,7 +42,7 @@ type Series = {
   cover: string
   sort: number
   status: SeriesStatus
-  postCount: number | null
+  post_count: number | null
 }
 type Collection = { id: number; title: string; slug: string }
 
@@ -59,17 +59,17 @@ function asList(raw: any, keys: string[]): any[] {
 }
 function normSeries(r: any): Series {
   const status = ['draft', 'published', 'hidden'].includes(r?.status) ? r.status : 'published'
-  const count = r?.postCount ?? r?.post_count ?? r?.chapterCount ?? r?.chapter_count ?? r?.count
+  const count = r?.post_count ?? r?.post_count ?? r?.chapter_count ?? r?.chapter_count ?? r?.count
   return {
     id: Number(r?.id),
     slug: String(r?.slug ?? ''),
-    collection_id: Number(r?.collection_id ?? r?.collectionId ?? r?.collection?.id ?? 0),
+    collection_id: Number(r?.collection_id ?? r?.collection_id ?? r?.collection?.id ?? 0),
     title: String(r?.title ?? ''),
     subtitle: String(r?.subtitle ?? r?.description ?? ''),
     cover: String(r?.cover ?? r?.cover_url ?? r?.coverUrl ?? ''),
     sort: Number(r?.sort ?? 0) || 0,
     status,
-    postCount: count == null ? null : Number(count),
+    post_count: count == null ? null : Number(count),
   }
 }
 function normCollection(r: any): Collection {
@@ -100,7 +100,7 @@ async function loadCollections() {
 }
 onMounted(loadCollections)
 
-const collectionTitle = (id: number) => collections.value.find((c) => c.id === id)?.title || (id ? `合集 #${id}` : '—')
+const collection_title = (id: number) => collections.value.find((c) => c.id === id)?.title || (id ? `合集 #${id}` : '—')
 
 /* ---------- 过滤与排序 ---------- */
 const filterCollection = ref<string>(
@@ -115,7 +115,7 @@ const visible = computed<Series[]>(() => {
     .filter((s) => !q || s.title.toLowerCase().includes(q) || s.slug.toLowerCase().includes(q))
     .sort((a, b) =>
       filterCollection.value === 'all'
-        ? collectionTitle(a.collection_id).localeCompare(collectionTitle(b.collection_id), 'zh') || bySort(a, b)
+        ? collection_title(a.collection_id).localeCompare(collection_title(b.collection_id), 'zh') || bySort(a, b)
         : bySort(a, b),
     )
 })
@@ -125,8 +125,8 @@ const groupIndex = (s: Series) => groupOf(s).findIndex((x) => x.id === s.id)
 
 const publishedCount = computed(() => seriesList.value.filter((s) => s.status === 'published').length)
 const totalPosts = computed(() =>
-  seriesList.value.some((s) => s.postCount != null)
-    ? seriesList.value.reduce((n, s) => n + (s.postCount ?? 0), 0)
+  seriesList.value.some((s) => s.post_count != null)
+    ? seriesList.value.reduce((n, s) => n + (s.post_count ?? 0), 0)
     : null,
 )
 
@@ -252,6 +252,65 @@ async function confirmDelete() {
   }
 }
 
+/* ---------- 合集编辑（含搜索与分享） ---------- */
+const collDialogOpen = ref(false)
+const collBusy = ref(false)
+const collError = ref('')
+const collDetail = ref<any>(null)
+const collDraft = reactive({ title: '', slug: '', subtitle: '', summary: '', cover: '', status: 'published' })
+const collSeo = reactive({ seo_title: '', seo_description: '', social_image: '', canonical_path: '', indexable: true })
+async function openCollectionEdit() {
+  if (filterCollection.value === 'all') return
+  collError.value = ''
+  try {
+    const d = await $fetch<any>(`/api/admin/collections/${filterCollection.value}`)
+    collDetail.value = d
+    Object.assign(collDraft, {
+      title: d.title ?? '', slug: d.slug ?? '', subtitle: d.subtitle ?? '',
+      summary: d.summary ?? '', cover: d.cover ?? '', status: d.status ?? 'published',
+    })
+    Object.assign(collSeo, {
+      seo_title: d.seo_title ?? '', seo_description: d.seo_description ?? '',
+      social_image: d.social_image ?? '', canonical_path: d.canonical_path ?? '',
+      indexable: d.indexable !== 0 && d.indexable !== false,
+    })
+    collDialogOpen.value = true
+  } catch (e: any) {
+    if (e?.statusCode === 401) return navigateTo('/admin')
+    toast.error('加载合集失败')
+  }
+}
+async function submitCollection() {
+  if (collBusy.value || !collDetail.value) return
+  if (!collDraft.title.trim()) { collError.value = '标题不能为空'; return }
+  if (collSeo.canonical_path.trim() && !collSeo.canonical_path.trim().startsWith('/')) {
+    collError.value = '规范地址须以 / 开头'; return
+  }
+  collBusy.value = true
+  collError.value = ''
+  const d = collDetail.value
+  try {
+    await $fetch(`/api/admin/collections/${d.id}`, {
+      method: 'PUT',
+      body: {
+        title: collDraft.title.trim(), slug: collDraft.slug.trim() || undefined,
+        subtitle: collDraft.subtitle.trim(), summary: collDraft.summary.trim(),
+        cover: collDraft.cover.trim(), status: collDraft.status,
+        kind: d.kind, board: d.board, access: d.access, price: d.price,
+        seo_title: collSeo.seo_title.trim(), seo_description: collSeo.seo_description.trim(),
+        social_image: collSeo.social_image.trim(), canonical_path: collSeo.canonical_path.trim(),
+        indexable: collSeo.indexable,
+      },
+    })
+    await loadCollections()
+    collDialogOpen.value = false
+    toast.success('已保存合集')
+  } catch (e: any) {
+    if (e?.statusCode === 401) return navigateTo('/admin')
+    collError.value = e?.data?.message || e?.message || '保存失败'
+  } finally { collBusy.value = false }
+}
+
 useHead({ title: '后台 · 系列管理' })
 </script>
 
@@ -307,7 +366,10 @@ useHead({ title: '后台 · 系列管理' })
           <SelectItem v-for="c in collections" :key="c.id" :value="String(c.id)">{{ c.title }}</SelectItem>
         </SelectContent>
       </Select>
-      <Input v-model="keyword" class="sr-filter__search" placeholder="搜索系列标题 / slug" aria-label="搜索系列" />
+      <Input v-model="keyword" class="sr-filter__search" placeholder="搜索系列标题 / 地址" aria-label="搜索系列" />
+      <Button v-if="filterCollection !== 'all'" variant="outline" size="sm" @click="openCollectionEdit">
+        <Pencil />编辑合集
+      </Button>
       <span class="sr-filter__count">{{ visible.length }} 个系列</span>
     </div>
 
@@ -342,10 +404,10 @@ useHead({ title: '后台 · 系列管理' })
               </div>
             </TableCell>
             <TableCell>
-              <Badge variant="secondary" class="sr-collection">{{ collectionTitle(s.collection_id) }}</Badge>
+              <Badge variant="secondary" class="sr-collection">{{ collection_title(s.collection_id) }}</Badge>
             </TableCell>
             <TableCell class="text-center">
-              <Badge variant="secondary" class="sr-count">{{ s.postCount ?? '—' }}</Badge>
+              <Badge variant="secondary" class="sr-count">{{ s.post_count ?? '—' }}</Badge>
             </TableCell>
             <TableCell>
               <span class="sr-status" :class="STATUS_META[s.status].cls">{{ STATUS_META[s.status].label }}</span>
@@ -458,12 +520,39 @@ useHead({ title: '后台 · 系列管理' })
       </DialogContent>
     </Dialog>
 
+    <AdminDialog v-model:open="collDialogOpen" title="编辑合集" description="改地址会自动记录旧地址跳转；付费与板块不在此修改。" size="lg">
+      <div class="sr-coll-form">
+        <div class="sr-coll-form__row"><Label>标题 *</Label><Input v-model="collDraft.title" maxlength="80" required /></div>
+        <div class="sr-coll-form__row"><Label>地址</Label><Input v-model="collDraft.slug" maxlength="60" placeholder="留空按标题生成" /></div>
+        <div class="sr-coll-form__row"><Label>副标题</Label><Input v-model="collDraft.subtitle" maxlength="200" /></div>
+        <div class="sr-coll-form__row"><Label>摘要</Label><Textarea v-model="collDraft.summary" rows="3" maxlength="500" /></div>
+        <div class="sr-coll-form__row"><Label>封面</Label><Input v-model="collDraft.cover" maxlength="500" placeholder="图片地址" /></div>
+        <div class="sr-coll-form__row"><Label>状态</Label>
+          <Select v-model="collDraft.status"><SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="published">已发布</SelectItem>
+              <SelectItem value="draft">草稿</SelectItem>
+              <SelectItem value="hidden">隐藏</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <AdminSeoFields v-model="collSeo" />
+        <p v-if="collError" class="sr-coll-form__error">{{ collError }}</p>
+      </div>
+      <template #footer>
+        <Button variant="outline" @click="collDialogOpen = false">取消</Button>
+        <Button :disabled="collBusy" @click="submitCollection">
+          <Loader2 v-if="collBusy" class="animate-spin" />保存
+        </Button>
+      </template>
+    </AdminDialog>
+
     <AlertDialog :open="!!deleting" @update:open="(v: boolean) => { if (!v) deleting = null }">
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>删除系列「{{ deleting?.title }}」？</AlertDialogTitle>
           <AlertDialogDescription>
-            只删系列本身：它下面的{{ deleting?.postCount != null ? ` ${deleting.postCount} ` : '' }}章节不会被删除，
+            只删系列本身：它下面的{{ deleting?.post_count != null ? ` ${deleting.post_count} ` : '' }}章节不会被删除，
             章节的系列归属将被置空（改为直挂合集根）。系列删除后不可恢复。
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -746,6 +835,11 @@ useHead({ title: '后台 · 系列管理' })
   object-fit: cover;
   border: 1px solid var(--adm-line4, #1e252f);
 }
+.sr-coll-form{display:flex;flex-direction:column;gap:14px;font-size:14px}
+.sr-coll-form__row{display:flex;flex-direction:column;gap:6px}
+.sr-coll-form__row label{font-size:12px;opacity:.75}
+.sr-coll-form__row input,.sr-coll-form__row textarea{font-size:14px}
+.sr-coll-form__error{color:#e5484d;margin:0}
 .sr-form__error {
   padding: 9px 12px;
   border-radius: 8px;

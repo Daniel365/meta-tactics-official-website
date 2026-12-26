@@ -113,7 +113,7 @@ async function loadMeta() {
       .map((r: any) => ({
         id: Number(r?.id),
         title: String(r?.title ?? ''),
-        collection_id: Number(r?.collection_id ?? r?.collectionId ?? r?.collection?.id ?? 0),
+        collection_id: Number(r?.collection_id ?? r?.collection_id ?? r?.collection?.id ?? 0),
         sort: Number(r?.sort ?? 0) || 0,
       }))
       .filter((s: SeriesOpt) => s.id)
@@ -156,8 +156,8 @@ async function open(chapterId: number) {
     selected.value = full.id
     title.value = full.title
     md.value = full.md ?? ''
-    const cid = full.collection_id ?? full.collectionId ?? full.collection?.id
-    const sid = full.series_id ?? full.seriesId ?? full.series?.id
+    const cid = full.collection_id ?? full.collection_id ?? full.collection?.id
+    const sid = full.series_id ?? full.series_id ?? full.series?.id
     loadedCollectionId.value = cid == null ? null : Number(cid)
     loadedSeriesId.value = sid == null ? null : Number(sid)
     applyLoadedMeta()

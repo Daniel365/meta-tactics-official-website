@@ -405,8 +405,8 @@ export function setSetting(key: string, value: unknown) {
 export function listBooks(db = useDb()) {
   return db
     .prepare(
-      `SELECT b.id, b.slug, b.title, b.subtitle, b.source_url AS sourceUrl, b.published, b.sort,
-              (SELECT COUNT(*) FROM chapters c WHERE c.book_id = b.id) AS chapterCount
+      `SELECT b.id, b.slug, b.title, b.subtitle, b.source_url, b.published, b.sort,
+              (SELECT COUNT(*) FROM chapters c WHERE c.book_id = b.id) AS chapter_count
        FROM books b ORDER BY b.sort, b.id`,
     )
     .all()
@@ -415,7 +415,7 @@ export function listBooks(db = useDb()) {
 export function getBookBySlug(slug: string, db = useDb()) {
   return db
     .prepare(
-      `SELECT b.id, b.slug, b.title, b.subtitle, b.source_url AS sourceUrl, b.published
+      `SELECT b.id, b.slug, b.title, b.subtitle, b.source_url, b.published
        FROM books b WHERE b.slug = ?`,
     )
     .get(slug) as { id: number; slug: string; title: string; subtitle: string; sourceUrl: string; published: number } | undefined
@@ -465,7 +465,7 @@ export function wikiIndex(db = useDb()) {
     return {
       ...b,
       chapters,
-      chapterCount: chapters.length,
+      chapter_count: chapters.length,
       minutes: chapters.reduce((n, c) => n + c.minutes, 0),
     }
   })

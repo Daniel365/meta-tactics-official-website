@@ -14,7 +14,7 @@ export default defineEventHandler(async (event) => {
   const slug = slugify(str(body?.slug, '地址', { max: 60 }) || title)
   if (db.prepare('SELECT id FROM series WHERE slug = ? AND id <> ?').get(slug, id))
     throw createError({ statusCode: 409, message: `地址 ${slug} 已被占用` })
-  const collectionId = Number(body?.collectionId ?? body?.collection_id) || existing.collection_id
+  const collectionId = Number(body?.collection_id ?? body?.collection_id) || existing.collection_id
   if (!db.prepare('SELECT id FROM collections WHERE id = ?').get(collectionId))
     throw createError({ statusCode: 400, message: '所属合集不存在' })
   const sort =

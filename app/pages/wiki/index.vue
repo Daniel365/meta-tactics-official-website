@@ -6,8 +6,8 @@ type IndexChapter = {
   series_id?: number | null; series_title?: string | null
 }
 type IndexBook = {
-  id: number; slug: string; title: string; subtitle: string; sourceUrl: string
-  chapterCount: number; minutes: number; chapters: IndexChapter[]
+  id: number; slug: string; title: string; subtitle: string; source_url: string
+  chapter_count: number; minutes: number; chapters: IndexChapter[]
   /** 章程 v5 P5：tree 若带系列分组则三级渲染，缺失走旧平铺 */
   series?: { id: number; title: string; subtitle?: string; sort?: number; chapters?: IndexChapter[] }[]
 }
@@ -21,7 +21,7 @@ function seriesCountOf(b: IndexBook) {
 }
 const { hasTech } = useHasTechContent()
 
-const totalChapters = computed(() => books.value.reduce((n, b) => n + b.chapterCount, 0))
+const totalChapters = computed(() => books.value.reduce((n, b) => n + b.chapter_count, 0))
 const totalMinutes = computed(() => books.value.reduce((n, b) => n + b.minutes, 0))
 
 /* 搜索：书名 / 副标题 / 章节标题，纯前端过滤，键盘 Cmd+K 聚焦 */
@@ -91,10 +91,11 @@ function startLabel(b: IndexBook) {
 const { theme, setTheme } = useSiteTheme()
 
 const qrOpen = ref(false)
-useHead({
+useSeo(() => ({
   title: '知识库',
-  meta: [{ name: 'description', content: `沉浸式阅读：${books.value.length} 个专题，${totalChapters.value} 章，约 ${totalMinutes.value} 分钟读完。` }],
-})
+  description: `沉浸式阅读：${books.value.length} 个专题，${totalChapters.value} 章，约 ${totalMinutes.value} 分钟读完。`,
+  canonical_path: '/wiki',
+}))
 </script>
 
 <template>
@@ -152,7 +153,7 @@ useHead({
             <p class="kb-book__sub">{{ b.subtitle }}</p>
             <p class="kb-book__meta">
               <span v-if="seriesCountOf(b)">{{ seriesCountOf(b) }} 个系列</span>
-              <span>{{ b.chapterCount }} 章</span>
+              <span>{{ b.chapter_count }} 章</span>
               <span>约 {{ b.minutes }} 分钟</span>
               <span v-if="resumeOf(b)" class="kb-book__resume">上次读到「{{ resumeOf(b)!.title }}」</span>
             </p>

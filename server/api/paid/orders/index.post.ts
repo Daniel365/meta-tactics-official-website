@@ -1,25 +1,25 @@
 import { createOrder, publicOrder, type PayChannel } from '../../../utils/payment'
-import { buyerKey, issueBuyerCookie } from '../../../utils/buyer'
+import { requireUser } from '../../../utils/identity'
 
-/**
- * 建业务订单（POST /api/paid/orders）。
- * 服务端核价 + 商品快照锁定；前端金额不采信。
- * 真实渠道 available 时真下单并回支付参数（微信 codeUrl 二维码 / 支付宝 redirectUrl），
- * 未开通 409 不假下单；manual 单为个人收款码待确认单。
- * 幂等重放且已 paid 时顺带发买家 cookie，前端可直接解锁。
- */
+/** 建单：购买前必须登录，订单归 user_id；请求下划线优先、驼峰双读一版；手工渠道已删除。 */
 export default defineEventHandler(async (event) => {
+  const user = requireUser(event)
   const body = await readBody<Record<string, unknown>>(event)
-  const userKey = buyerKey(event) || String(body?.userKey ?? '').trim()
+  const channel = String(body?.channel ?? '').trim().toLowerCase()
+  if (!channel || channel === 'manual') {
+    throw createError({ statusCode: 409, message: '支付尚未开通或渠道无效，暂时不能下单' })
+  }
   const { order, replayed, payment } = await createOrder({
-    userKey,
-    channel: String(body?.channel ?? 'manual') as PayChannel,
-    collectionId: body?.collectionId ? Number(body.collectionId) : null,
-    postId: body?.postId ? Number(body.postId) : null,
-    idempotencyKey: body?.idempotencyKey ? String(body.idempotencyKey) : undefined,
-    attempt: body?.attempt ? Number(body.attempt) : undefined,
-    returnPath: body?.returnPath ? String(body.returnPath) : undefined,
+    userKey: user.email,
+    userId: user.id,
+    channel: channel as PayChannel,
+    collectionId: Number(body?.collection_id ?? body?.collection_id) || null,
+    postId: Number(body?.post_id ?? body?.post_id) || null,
+    intentType: String(body?.intent_type ?? ''),
+    entrySource: String(body?.entry_source ?? ''),
+    idempotencyKey: String(body?.idempotency_key ?? body?.idempotencyKey ?? '') || undefined,
+    attempt: Number(body?.attempt) || undefined,
+    returnPath: String(body?.return_path ?? body?.returnPath ?? '') || undefined,
   })
-  if (order.status === 'paid') issueBuyerCookie(event, order.user_key)
   return { ...publicOrder(order), replayed, payment }
 })

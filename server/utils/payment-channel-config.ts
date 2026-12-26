@@ -435,7 +435,9 @@ function legacyChannelConfig(channel: string) {
   const meta = LEGACY_CHANNEL_META[channel]
   const raw: Record<string, unknown> = {}
   for (const field of meta?.fields ?? [])
-    raw[field] = cfgValue(legacyChannelKey(channel, field))
+    // 未在配置中心登记的渠道字段（refund_notify_url 等）无旧键现值，按空迁移，不让新库种子崩
+    raw[field] = getConfigDef(legacyChannelKey(channel, field))
+      ? cfgValue(legacyChannelKey(channel, field)) : ''
   return {
     enabled: meta ? cfgValue(legacyChannelKey(channel, 'enabled')) === true : false,
     config: normalizeConfig(channel, raw),

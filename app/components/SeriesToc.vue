@@ -8,7 +8,7 @@
  * 颜色全部走 library.css 的 --kb-* 令牌，明暗自动跟随。
  */
 import type { SeriesGroup, TocChapter } from '~/utils/contentGroups'
-import { chapterNoLabel } from '~/utils/contentGroups'
+import { chapter_noLabel } from '~/utils/contentGroups'
 
 const props = withDefaults(defineProps<{
   groups: SeriesGroup[]
@@ -93,12 +93,12 @@ function typeLabel(t: string) {
             :aria-current="isCurrent(c) ? 'page' : undefined"
             @click="emit('navigate')"
           >
-            <span class="stoc__no">{{ chapterNoLabel(g, c, j) }}</span>
+            <span class="stoc__no">{{ chapter_noLabel(g, c, j) }}</span>
             <span class="stoc__body">
               <span class="stoc__title">{{ c.title }}</span>
-              <span v-if="showBadges && (typeLabel(c.type) || (c.effectiveAccess === 'paid' && !allPaid) || c.duration)" class="stoc__sub">
+              <span v-if="showBadges && (typeLabel(c.type) || (c.effective_access === 'paid' && !allPaid) || c.duration)" class="stoc__sub">
                 <span v-if="typeLabel(c.type)" class="stoc__badge">{{ typeLabel(c.type) }}</span>
-                <span v-if="c.effectiveAccess === 'paid' && !allPaid" class="stoc__badge stoc__badge--paid">付费</span>
+                <span v-if="c.effective_access === 'paid' && !allPaid" class="stoc__badge stoc__badge--paid">付费</span>
                 <span v-if="c.duration" class="stoc__dur">{{ fmtDuration(c.duration) }}</span>
               </span>
             </span>

@@ -1,19 +1,19 @@
 <script setup lang="ts">
 /**
- * 在线支付收银台（PAY4）：选商品档位 + 购买凭证邮箱 + 微信/支付宝建单。
+ * 在线支付收银台（PAY4）：选商品档位 + 登录后微信/支付宝建单。
  *
- * - 渠道可用性以 /api/paid/channels 为准：入口始终展示（选档位/填邮箱/选渠道），
- *   未开通时渠道与支付按钮禁用并明示，不假下单；已有凭证走下方手工通道。
+ * - 渠道可用性以 /api/paid/channels 为准：入口始终展示（选档位/选渠道），
+ *   未开通时渠道与支付按钮禁用并明示，不假下单；用户侧手工支付已删除。
  * - 金额只展示、后端核价：前端不传金额，建单后以订单快照金额为准。
  * - 按渠道 + 结算方式分发呈现：微信扫码展示二维码并轮询订单；支付宝官方支付跳转收银台、当面付展示二维码（新开页保留本页轮询，
  *   同页跳转回来也能凭 sessionStorage 恢复轮询）。
- * - 履约只认服务端订单 paid（验签回调/主动查单），paid 后自动登录凭证并通知父组件解锁。
+ * - 履约只认服务端订单 paid（验签回调/主动查单），paid 后通知父组件解锁。
  */
 type CheckoutOption = {
   kind: 'collection' | 'post'
   id: number
   label: string
-  priceFen: number
+  price_fen: number
 }
 type ChannelState = {
   channel: string; name?: string; available: boolean
@@ -22,16 +22,23 @@ type ChannelState = {
   checkout_supported?: boolean
 }
 type OrderResp = {
-  bizOrderNo: string; status: string; amountFen: number; subject: string
-  expiresAt: string | null; channelSyncError?: string | null
+  biz_order_no: string; status: string; amount_fen: number; subject: string
+  expires_at: string | null; channel_sync_error?: string | null
   payment?: { channel: string; checkout_kind?: string; checkout_label?: string; presentation?: 'qr' | 'redirect'; mode: 'qr' | 'redirect'; code_url?: string; redirect_url?: string } | null
 }
 
 const props = defineProps<{ options: CheckoutOption[] }>()
+const { isUser, refresh: refreshIdentity } = useIdentity()
+const { track, flush } = useAnalytics()
+const route = useRoute()
+onMounted(() => { refreshIdentity(); track({ event_type: 'paywall_view', entry_source: 'paid_wall' }); flush() })
 const emit = defineEmits<{ unlocked: [] }>()
 
 /* SSR 就取渠道状态，付费墙首屏即有收银台入口，不等客户端挂载 */
-const { data: channelsData } = await useFetch<{ channels: ChannelState[] }>('/api/paid/channels', {
+type ChannelsResp = {
+  channels: ChannelState[]; payment_enabled?: boolean
+}
+const { data: channelsData } = await useFetch<ChannelsResp>('/api/paid/channels', {
   key: 'paid-channels',
   default: () => ({ channels: [] as ChannelState[] }),
 })
@@ -53,7 +60,6 @@ const channelButtonLabel = (c: ChannelState) => {
   return c.checkout_label && !c.checkout_label.startsWith(name) ? `${name} · ${c.checkout_label}` : (c.checkout_label || name)
 }
 const optionIdx = ref(0)
-const email = ref('')
 const busy = ref(false)
 const msg = ref('')
 const order = ref<OrderResp | null>(null)
@@ -61,7 +67,7 @@ const codeUrl = ref('')
 const redirectUrl = ref('')
 const paid = ref(false)
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let idempotencyKey = ''
+let idempotency_key = ''
 
 const PENDING_KEY = 'paid-checkout-pending'
 
@@ -77,10 +83,9 @@ onMounted(() => {
   try {
     const saved = sessionStorage.getItem(PENDING_KEY)
     if (saved) {
-      const p = JSON.parse(saved) as { bizOrderNo: string; userKey: string }
-      if (p.bizOrderNo && p.userKey) {
-        email.value = p.userKey
-        order.value = { bizOrderNo: p.bizOrderNo, status: 'pending', amountFen: 0, subject: '', expiresAt: null }
+      const p = JSON.parse(saved) as { biz_order_no: string }
+      if (p.biz_order_no) {
+        order.value = { biz_order_no: p.biz_order_no, status: 'pending', amount_fen: 0, subject: '', expires_at: null }
         msg.value = '正在确认支付结果…'
         startPolling()
         void pollOnce()
@@ -103,10 +108,6 @@ async function onPaid() {
   paid.value = true
   try { sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
   msg.value = '支付成功，正在解锁…'
-  // 订单轮询已发买家 cookie；再走一次凭证登录兜底（cookie 被拦时也能解锁）
-  try {
-    await $fetch('/api/paid/login', { method: 'POST', body: { userKey: email.value.trim() } })
-  } catch { /* 已有 cookie 时忽略，父组件刷新会验证 */ }
   emit('unlocked')
 }
 
@@ -114,8 +115,7 @@ async function pollOnce() {
   if (!order.value || paid.value) return
   try {
     const r = await $fetch<OrderResp>(
-      `/api/paid/orders/${encodeURIComponent(order.value.bizOrderNo)}`,
-      { query: { userKey: email.value.trim() } },
+      `/api/paid/orders/${encodeURIComponent(order.value.biz_order_no)}`,
     )
     order.value = { ...order.value, ...r }
     if (r.status === 'paid') { await onPaid(); return }
@@ -123,16 +123,16 @@ async function pollOnce() {
       stopPolling()
       try { sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
       msg.value = '订单已失效，请重新下单。'
-      order.value = null; codeUrl.value = ''; redirectUrl.value = ''; idempotencyKey = ''
+      order.value = null; codeUrl.value = ''; redirectUrl.value = ''; idempotency_key = ''
       return
     }
-    if (r.expiresAt && Date.now() > new Date(r.expiresAt).getTime()) {
+    if (r.expires_at && Date.now() > new Date(r.expires_at).getTime()) {
       stopPolling()
       msg.value = '订单已过期，如已付款请稍等片刻刷新；未付款请重新下单。'
       return
     }
-    msg.value = r.channelSyncError
-      ? `等待支付确认（查单暂未通：${r.channelSyncError}）…`
+    msg.value = r.channel_sync_error
+      ? `等待支付确认（查单暂未通：${r.channel_sync_error}）…`
       : '等待支付确认，付款后将自动解锁…'
   } catch (e: any) {
     // 网络抖动不停止轮询，只明示
@@ -141,25 +141,27 @@ async function pollOnce() {
 }
 
 async function submit() {
-  const userKey = email.value.trim()
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userKey)) {
-    msg.value = '请填写购买凭证邮箱（支付后凭它解锁）'
+  await refreshIdentity()
+  if (!isUser.value) {
+    track({ event_type: 'purchase_click', entry_source: 'paid_wall' }); flush()
+    await navigateTo(`/login?redirect=${encodeURIComponent(route.fullPath)}&entry_source=paid_wall`)
     return
   }
   if (!selected.value) return
   busy.value = true; msg.value = ''
-  if (!idempotencyKey)
-    idempotencyKey = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  if (!idempotency_key)
+    idempotency_key = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
     const r = await $fetch<OrderResp>('/api/paid/orders', {
       method: 'POST',
       body: {
-        userKey,
+        intent_type: selected.value.kind === 'collection' ? 'paid_collection' : 'paid_post',
+        entry_source: 'paid_wall',
         channel: channel.value,
-        collectionId: selected.value.kind === 'collection' ? selected.value.id : undefined,
-        postId: selected.value.kind === 'post' ? selected.value.id : undefined,
-        idempotencyKey,
-        returnPath: window.location.pathname,
+        collection_id: selected.value.kind === 'collection' ? selected.value.id : undefined,
+        post_id: selected.value.kind === 'post' ? selected.value.id : undefined,
+        idempotency_key,
+        return_path: window.location.pathname,
       },
     })
     order.value = r
@@ -171,7 +173,7 @@ async function submit() {
       return
     }
     try {
-      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ bizOrderNo: r.bizOrderNo, userKey }))
+      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ biz_order_no: r.biz_order_no }))
     } catch { /* ignore */ }
     // 呈现由后端按渠道 + 结算方式分发：扫码出二维码，跳转给付款链接
     msg.value = (r.payment?.presentation ?? r.payment?.mode) === 'qr'
@@ -181,7 +183,7 @@ async function submit() {
   } catch (e: any) {
     msg.value = e?.data?.message || '下单失败，请稍后重试'
     // 下单失败的幂等键已对应 failed 单，重试必须换新键
-    idempotencyKey = ''
+    idempotency_key = ''
     order.value = null; codeUrl.value = ''; redirectUrl.value = ''
   } finally {
     busy.value = false
@@ -191,7 +193,7 @@ async function submit() {
 function resetOrder() {
   stopPolling()
   order.value = null; codeUrl.value = ''; redirectUrl.value = ''
-  idempotencyKey = ''; msg.value = ''
+  idempotency_key = ''; msg.value = ''
   try { sessionStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
 }
 </script>
@@ -199,7 +201,7 @@ function resetOrder() {
 <template>
   <div v-if="options.length" class="pd-checkout">
     <p class="pd-checkout__title">在线支付</p>
-    <p v-if="!available.length && !order" class="pd-checkout__closed">在线支付渠道尚未开通，暂时不能在这里付款；已有购买凭证可在下方直接输入解锁，开通后这里可直接微信 / 支付宝付款。</p>
+    <p v-if="!available.length && !order" class="pd-checkout__closed">支付尚未开通，暂时不能付款；可先登录收藏，支付开通后在这里购买。</p>
 
     <div v-if="options.length > 1 && !order" class="pd-checkout__opts" role="radiogroup" aria-label="购买档位">
       <button
@@ -213,21 +215,11 @@ function resetOrder() {
         @click="optionIdx = i"
       >
         <span>{{ o.label }}</span>
-        <strong>{{ yuan(o.priceFen) }}</strong>
+        <strong>{{ yuan(o.price_fen) }}</strong>
       </button>
     </div>
 
     <template v-if="!order">
-      <label class="pd-checkout__label" for="checkout-email">购买凭证邮箱</label>
-      <input
-        id="checkout-email"
-        v-model="email"
-        class="pd-checkout__input"
-        type="email"
-        autocomplete="email"
-        placeholder="支付后凭这个邮箱解锁"
-        :disabled="busy"
-      />
       <div class="pd-checkout__channels" role="radiogroup" aria-label="支付方式">
         <button
           v-for="c in displayChannels"
@@ -244,13 +236,13 @@ function resetOrder() {
         </button>
       </div>
       <button type="button" class="pd-checkout__pay" :disabled="busy || available.length === 0" @click="submit">
-        {{ available.length === 0 ? '在线支付尚未开通' : busy ? '下单中…' : `支付 ${selected ? yuan(selected.priceFen) : ''}` }}
+        {{ available.length === 0 ? '支付尚未开通' : busy ? '下单中…' : isUser ? '确认支付' : '登录后购买' }}
       </button>
     </template>
 
     <template v-else>
       <p class="pd-checkout__order">
-        订单 {{ order.bizOrderNo }}<template v-if="order.amountFen"> · {{ yuan(order.amountFen) }}</template>
+        订单 {{ order.biz_order_no }}<template v-if="order.amount_fen"> · {{ yuan(order.amount_fen) }}</template>
       </p>
       <div v-if="codeUrl && !paid" class="pd-checkout__qr">
         <QrCode :value="codeUrl" :size="200" />
@@ -293,12 +285,6 @@ function resetOrder() {
   background: transparent; color: inherit; font-size: 14px;
 }
 .pd-checkout__opt.is-on { border-color: #1677ff; box-shadow: 0 0 0 1px #1677ff inset; }
-.pd-checkout__label { display: block; margin-bottom: 6px; font-size: 13px; opacity: 0.75; }
-.pd-checkout__input {
-  width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background: transparent; color: inherit; font-size: 14px;
-}
 .pd-checkout__channels { display: flex; gap: 8px; margin: 12px 0; }
 .pd-checkout__channel {
   flex: 1; padding: 10px 12px; border-radius: 10px; cursor: pointer; font-size: 14px;

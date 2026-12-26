@@ -35,13 +35,13 @@ type Book = {
   slug: string
   title: string
   subtitle: string
-  sourceUrl: string
+  source_url: string
   published: number
-  chapterCount: number
+  chapter_count: number
 }
 const { data: books, refresh, status } = await useFetch<Book[]>('/api/admin/books', { default: () => [] })
 
-const draft = reactive({ title: '', subtitle: '', slug: '', sourceUrl: '', published: true })
+const draft = reactive({ title: '', subtitle: '', slug: '', source_url: '', published: true })
 const editingId = ref<number | null>(null)
 const dialogOpen = ref(false)
 const busy = ref(false)
@@ -49,16 +49,16 @@ const formError = ref('')
 const deleting = ref<Book | null>(null)
 
 const publishedCount = computed(() => books.value.filter((b) => b.published === 1).length)
-const totalChapters = computed(() => books.value.reduce((n, b) => n + (b.chapterCount || 0), 0))
+const totalChapters = computed(() => books.value.reduce((n, b) => n + (b.chapter_count || 0), 0))
 
 function openNew() {
-  Object.assign(draft, { title: '', subtitle: '', slug: '', sourceUrl: '', published: true })
+  Object.assign(draft, { title: '', subtitle: '', slug: '', source_url: '', published: true })
   editingId.value = null
   formError.value = ''
   dialogOpen.value = true
 }
 function openEdit(b: Book) {
-  Object.assign(draft, { title: b.title, subtitle: b.subtitle, slug: b.slug, sourceUrl: b.sourceUrl, published: b.published === 1 })
+  Object.assign(draft, { title: b.title, subtitle: b.subtitle, slug: b.slug, source_url: b.source_url, published: b.published === 1 })
   editingId.value = b.id
   formError.value = ''
   dialogOpen.value = true
@@ -184,7 +184,7 @@ useHead({ title: '后台 · 知识库' })
               <code class="bk-slug">/books/{{ b.slug }}</code>
             </TableCell>
             <TableCell class="text-center">
-              <Badge variant="secondary" class="bk-count">{{ b.chapterCount }}</Badge>
+              <Badge variant="secondary" class="bk-count">{{ b.chapter_count }}</Badge>
             </TableCell>
             <TableCell>
               <div class="bk-pub">
@@ -271,7 +271,7 @@ useHead({ title: '后台 · 知识库' })
           </div>
           <div class="bk-form__field">
             <Label>原文链接（可选）</Label>
-            <Input v-model="draft.sourceUrl" maxlength="500" placeholder="https://… 飞书原文" />
+            <Input v-model="draft.source_url" maxlength="500" placeholder="https://… 飞书原文" />
           </div>
           <p v-if="formError" class="bk-form__error">{{ formError }}</p>
           <DialogFooter>
@@ -290,7 +290,7 @@ useHead({ title: '后台 · 知识库' })
         <AlertDialogHeader>
           <AlertDialogTitle>删除《{{ deleting?.title }}》？</AlertDialogTitle>
           <AlertDialogDescription>
-            连同它下面的 {{ deleting?.chapterCount ?? 0 }} 个章节一起删除，不可恢复。
+            连同它下面的 {{ deleting?.chapter_count ?? 0 }} 个章节一起删除，不可恢复。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

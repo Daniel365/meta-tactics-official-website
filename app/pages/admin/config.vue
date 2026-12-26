@@ -14,15 +14,15 @@ type ConfigItem = {
   type: 'string' | 'number' | 'boolean' | 'enum' | 'url' | 'path' | 'secret'
   options: { value: string; label: string }[] | null
   min: number | null; max: number | null; placeholder: string | null
-  envName: string | null; defaultValue: string | number | boolean
-  value: string | number | boolean; configured: boolean; hasDbValue: boolean
-  source: 'db' | 'env' | 'default'; sourceLabel: string
-  envError: string | null; decryptError: boolean; restartRequired: boolean
-  updatedAt: string | null; updatedBy: string | null
+  env_name: string | null; default_value: string | number | boolean
+  value: string | number | boolean; configured: boolean; has_db_value: boolean
+  source: 'db' | 'env' | 'default'; source_label: string
+  env_error: string | null; decrypt_error: boolean; restart_required: boolean
+  updated_at: string | null; updated_by: string | null
 }
 type Payload = {
   groups: { id: string; label: string; description: string; items: ConfigItem[] }[]
-  bootstrap: { key: string; label: string; description: string; value: string; configured: boolean; restartRequired: boolean }[]
+  bootstrap: { key: string; label: string; description: string; value: string; configured: boolean; restart_required: boolean }[]
   audit: { id: number; key: string; action: string; old_value: string; new_value: string; actor: string; created_at: string }[]
   encryption: { configured: boolean; sourceEnv: string | null }
 }
@@ -80,7 +80,7 @@ async function save() {
 
 async function resetItem(item: ConfigItem) {
   if (resetting.value) return
-  const ok = window.confirm(`恢复「${item.label}」？将删除后台保存的值，回到 ${item.envName ? `env 回落（${item.envName}）` : '默认值'}。`)
+  const ok = window.confirm(`恢复「${item.label}」？将删除后台保存的值，回到 ${item.env_name ? `env 回落（${item.env_name}）` : '默认值'}。`)
   if (!ok) return
   resetting.value = item.key
   try {
@@ -99,6 +99,7 @@ async function resetItem(item: ConfigItem) {
 
 /* 一级分类 → 二级分组（支付已独立到 /admin/payment，这里只留入口） */
 const CATEGORIES = [
+  { label: '站点与站长', groups: ['site', 'identity', 'analytics'] },
   { label: '内容与采集', groups: ['content'] },
   { label: '系统运行', groups: ['scheduler', '__bootstrap', '__audit'] },
   { label: '安全与通知', groups: ['auth', 'mail'] },
@@ -172,14 +173,14 @@ useHead({ title: '后台 · 配置中心' })
           <Label :for="`cfg-${item.key}`" class="cfg-row__label">{{ item.label }}</Label>
           <p class="cfg-row__desc">{{ item.description }}</p>
           <p class="cfg-row__tags">
-            <span class="cfg-tag" :class="SOURCE_CLS[item.source]">{{ item.sourceLabel }}</span>
+            <span class="cfg-tag" :class="SOURCE_CLS[item.source]">{{ item.source_label }}</span>
             <code>{{ item.key }}</code>
-            <code v-if="item.envName">env: {{ item.envName }}</code>
-            <span v-if="item.type !== 'secret'">默认：{{ String(item.defaultValue) }}</span>
-            <span v-if="item.updatedAt">上次修改 {{ item.updatedAt }}<template v-if="item.updatedBy"> · {{ item.updatedBy }}</template></span>
+            <code v-if="item.env_name">env: {{ item.env_name }}</code>
+            <span v-if="item.type !== 'secret'">默认：{{ String(item.default_value) }}</span>
+            <span v-if="item.updated_at">上次修改 {{ item.updated_at }}<template v-if="item.updated_by"> · {{ item.updated_by }}</template></span>
           </p>
-          <p v-if="item.envError" class="cfg-row__err">env 回落值不合法，已忽略：{{ item.envError }}</p>
-          <p v-if="item.decryptError" class="cfg-row__err">已保存的敏感值无法解密（主密钥可能已更换），请重新填写后保存。</p>
+          <p v-if="item.env_error" class="cfg-row__err">env 回落值不合法，已忽略：{{ item.env_error }}</p>
+          <p v-if="item.decrypt_error" class="cfg-row__err">已保存的敏感值无法解密（主密钥可能已更换），请重新填写后保存。</p>
         </div>
         <div class="cfg-row__control">
           <Switch
@@ -197,7 +198,7 @@ useHead({ title: '后台 · 配置中心' })
             :id="`cfg-${item.key}`"
             v-model="drafts[item.key]"
             autocomplete="new-password"
-            :placeholder="item.decryptError ? '已保存值无法解密，请重新填写' : item.configured ? `已配置 ${item.value}，留空不改` : '未配置，填写后加密保存'"
+            :placeholder="item.decrypt_error ? '已保存值无法解密，请重新填写' : item.configured ? `已配置 ${item.value}，留空不改` : '未配置，填写后加密保存'"
           />
           <Input
             v-else-if="item.type === 'number'"
@@ -209,7 +210,7 @@ useHead({ title: '后台 · 配置中心' })
           />
           <Input v-else :id="`cfg-${item.key}`" v-model="drafts[item.key]" :placeholder="item.placeholder ?? undefined" />
           <Button
-            v-if="item.hasDbValue"
+            v-if="item.has_db_value"
             variant="ghost"
             size="sm"
             class="cfg-reset"

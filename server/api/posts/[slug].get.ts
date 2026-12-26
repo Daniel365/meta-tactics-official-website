@@ -1,66 +1,45 @@
 import { getPostBySlug, getCollectionById, getSeriesById, effectiveAccess, buildPreview, hasEntitlement } from '../../utils/content'
 import { buyerKey } from '../../utils/buyer'
+import { currentUser, hasUserEntitlement } from '../../utils/identity'
+import { postCanonicalPath } from '../../utils/seo'
 
-/**
- * 文章详情（付费墙核心）。
- *
- * 免费：返回全文 / 媒体源。
- * 付费：只返回元数据 + 服务端截断的 preview；body 与 media_url 一律不下发，
- *       完整内容必须走 /api/paid/:slug 校验 entitlement。
- * 已解锁：直接返回全文，前端无需再跳转。
- */
+/** 文章详情（付费墙核心）：付费未解锁只给元数据+截断 preview，正文/媒体源不下发。字段全下划线。 */
 export default defineEventHandler((event) => {
   const slug = getRouterParam(event, 'slug') as string
-  const post = getPostBySlug(slug)
+  const post = getPostBySlug(slug) as any
   if (!post || post.status !== 'published') throw createError({ statusCode: 404, message: '文章不存在' })
-
-  const coll = post.collection_id ? getCollectionById(post.collection_id) : undefined
+  const coll = post.collection_id ? getCollectionById(post.collection_id) as any : undefined
   const series = post.series_id ? getSeriesById(post.series_id) : undefined
   const ea = effectiveAccess(post)
+  const user = currentUser(event)
   const key = buyerKey(event)
-  const unlocked = ea.paid ? (key ? hasEntitlement(key, post) : false) : true
-
+  const unlocked = ea.paid
+    ? Boolean((user && hasUserEntitlement(user.id, post)) || (key && hasEntitlement(key, post)))
+    : true
   const base = {
-    id: post.id,
-    slug: post.slug,
-    title: post.title,
-    summary: post.summary,
-    board: post.board,
-    type: post.type,
-    access: post.access,
-    effectiveAccess: ea.paid ? 'paid' : 'free',
-    paidSource: ea.source,
-    price: post.price,
-    cover: post.cover,
-    duration: post.duration,
-    previewSeconds: post.preview_seconds,
-    chapterNo: post.chapter_no,
-    categoryId: post.category_id,
-    collectionId: post.collection_id,
+    id: post.id, slug: post.slug, title: post.title, summary: post.summary,
+    board: post.board, type: post.type, access: post.access,
+    effective_access: ea.paid ? 'paid' : 'free', paid_source: ea.source,
+    price: post.price, cover: post.cover, duration: post.duration,
+    preview_seconds: post.preview_seconds, chapter_no: post.chapter_no,
+    category_id: post.category_id, collection_id: post.collection_id,
     collection: coll ? { slug: coll.slug, title: coll.title, access: coll.access, price: coll.price } : null,
-    seriesId: post.series_id,
+    series_id: post.series_id,
     series: series && series.status === 'published' ? { id: series.id, slug: series.slug, title: series.title, subtitle: series.subtitle } : null,
-    updatedAt: post.updated_at,
-    unlocked,
+    seo_title: post.seo_title || '', seo_description: post.seo_description || '',
+    social_image: post.social_image || '', canonical_path: postCanonicalPath({ ...post, collection_slug: coll?.slug ?? null }),
+    published_at: post.published_at ?? null, updated_at: post.updated_at,
+    indexable: post.indexable !== 0, unlocked,
   }
-
-  if (unlocked) {
-    return { ...base, body: post.body, mediaUrl: post.media_url, paywall: null }
-  }
-
-  // 付费且未解锁：正文截断，媒体源不给
+  if (unlocked) return { ...base, body: post.body, media_url: post.media_url, paywall: null }
   const preview = post.preview || (post.type === 'article' ? buildPreview(post.body) : '')
   return {
-    ...base,
-    body: '',
-    mediaUrl: '',
-    preview,
-    previewSeconds: post.preview_seconds,
+    ...base, body: '', media_url: '', preview,
     paywall: {
-      // 能买什么：单篇（price>0）或整个合集
-      postPrice: post.price,
+      post_price: post.price,
       collection: coll && coll.access === 'paid' ? { slug: coll.slug, title: coll.title, price: coll.price } : null,
-      hint: key ? '当前凭证未解锁本篇，可联系管理员开通' : '输入购买凭证后查看完整内容',
+      hint: user ? '当前账号未解锁本篇，购买后自动开通' : '登录后购买，权益归账号所有',
+      login_required: !user,
     },
   }
 })

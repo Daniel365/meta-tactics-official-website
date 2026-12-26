@@ -330,3 +330,18 @@ server/
 | Figma 文件 | `Untitled`，fileKey 旧 | 新文件，含变量/样式/组件 |
 | 页面数 | 10 个路由 | 12 个路由，新增 /membership |
 | 数据 | 占位 | 占位 + 明确标记待替换 |
+
+---
+
+## 11. 后台页面规范（2026-12-26 定版）
+
+后台新页反复跑偏的根因不是配色，而是只有设计令牌、没有页面级共享组件：每批新页都自创一套类名前缀与 scoped 样式，后端先行时还会退化成原生控件加兜底色。以后按下面硬规则做，不靠自觉：
+
+1. **页面外壳只用 `AdminPage`**（eyebrow / title / lead / actions），禁止自创页头、标题字号与页面间距。
+2. **内容面板只用 `AdminPanel`**，指标卡只用 `AdminStat`；表面、描边、圆角、内边距只认 `--adm-*` 令牌，禁止 `rgba(255,255,255,…)`、`#ddd` 一类兜底色，亮暗两套必须同时成立。
+3. **控件只用 shadcn 组件**（Button / Input / Label / Select / Switch / Badge / Table / AdminDialog），禁止裸 `<button>`、`<input>`、`<select>`、`<table>` 与 inline style 排版。
+4. 页面 scoped 样式只允许布局（grid/flex/gap）与本页特有行列结构；颜色、字号层级走令牌与共享组件，不再发明 `.xx-card` / `.xx-title`。
+5. 枚举与事件名必须映射成人话标签再展示，空态、加载、禁用、错误四态齐全。
+6. 验收必须 ego lite 登录态实看：亮暗两系、窄窗口、弹窗层级、每个按钮点穿；只探活 200 不算完成。
+
+参考实现：`app/pages/admin/trends.vue`（视觉口径）、`app/pages/admin/webmaster/*`、`app/pages/admin/users.vue`、`app/pages/admin/posts.vue`（共享组件用法）。

@@ -11,8 +11,8 @@
  *   3. { posts: [{ series_id, series_title? / series: {id,title} }] } 只有平铺带 series_id
  *   4. { posts: [...] } / { chapters: [...] }                         旧行为（series_id 全空）
  *   5. 直接传章节数组
- * 字段别名一并收口：series_id/seriesId、chapter_no/chapterNo/position、
- * effectiveAccess/effective_access/access、posts/chapters/items。
+ * 字段别名一并收口：series_id/series_id、chapter_no/chapter_no/position、
+ * effective_access/effective_access/access、posts/chapters/items。
  * series_id 为空的章归入「未分组」组且不渲染系列头，走旧平铺行为。
  */
 
@@ -23,18 +23,18 @@ export type TocChapter = Raw & {
   slug?: string
   title: string
   type: string
-  effectiveAccess: string
-  chapterNo: number | null
+  effective_access: string
+  chapter_no: number | null
   duration: number
-  seriesId: number | string | null
-  seriesTitle: string | null
+  series_id: number | string | null
+  series_title: string | null
   /** 在全合集阅读顺序（flat）中的下标，上一章/下一章跨系列衔接靠它 */
   flatIndex: number
 }
 
 export type SeriesGroup = {
   key: string
-  seriesId: number | string | null
+  series_id: number | string | null
   slug: string | null
   title: string | null
   subtitle: string
@@ -62,21 +62,21 @@ function num(v: unknown): number | null {
 /** 把一章的各种字段别名收口成 TocChapter，原字段全部保留（页面旧逻辑可继续用） */
 export function normalizeTocChapter(raw: Raw, seriesHint?: Raw | null): TocChapter {
   const seriesObj = (raw.series && typeof raw.series === 'object' ? raw.series : null) as Raw | null
-  const seriesId =
-    raw.series_id ?? raw.seriesId ?? seriesObj?.id ?? seriesHint?.id ?? null
-  const seriesTitle =
-    raw.series_title ?? raw.seriesTitle ?? seriesObj?.title ?? seriesHint?.title ?? null
+  const series_id =
+    raw.series_id ?? raw.series_id ?? seriesObj?.id ?? seriesHint?.id ?? null
+  const series_title =
+    raw.series_title ?? raw.series_title ?? seriesObj?.title ?? seriesHint?.title ?? null
   return {
     ...raw,
     id: raw.id ?? raw.slug ?? raw.title,
     slug: raw.slug ?? undefined,
     title: String(raw.title ?? ''),
     type: String(raw.type ?? 'article'),
-    effectiveAccess: String(raw.effectiveAccess ?? raw.effective_access ?? raw.access ?? 'free'),
-    chapterNo: num(raw.chapter_no ?? raw.chapterNo ?? raw.position),
+    effective_access: String(raw.effective_access ?? raw.effective_access ?? raw.access ?? 'free'),
+    chapter_no: num(raw.chapter_no ?? raw.chapter_no ?? raw.position),
     duration: num(raw.duration) ?? 0,
-    seriesId: seriesId === '' ? null : seriesId,
-    seriesTitle: seriesTitle ? String(seriesTitle) : null,
+    series_id: series_id === '' ? null : series_id,
+    series_title: series_title ? String(series_title) : null,
     flatIndex: 0,
   }
 }
@@ -118,11 +118,11 @@ export function groupChaptersBySeries(input: Raw | Raw[] | null | undefined): Gr
   }
   flat.forEach((c, i) => { c.flatIndex = i })
 
-  const hasSeries = flat.some((c) => c.seriesId !== null && c.seriesId !== undefined)
+  const hasSeries = flat.some((c) => c.series_id !== null && c.series_id !== undefined)
     || seriesMeta.some((s) => chaptersOf(s).length > 0)
   if (!hasSeries) {
     const group: SeriesGroup = {
-      key: 'ungrouped', seriesId: null, slug: null, title: null, subtitle: '',
+      key: 'ungrouped', series_id: null, slug: null, title: null, subtitle: '',
       sort: 0, isUngrouped: true, chapters: flat,
     }
     return { groups: flat.length ? [group] : [], flat, hasSeries: false }
@@ -131,34 +131,34 @@ export function groupChaptersBySeries(input: Raw | Raw[] | null | undefined): Gr
   const groups: SeriesGroup[] = []
   const byKey = new Map<string, SeriesGroup>()
   for (const c of flat) {
-    const key = c.seriesId === null || c.seriesId === undefined ? 'ungrouped' : `series:${c.seriesId}`
+    const key = c.series_id === null || c.series_id === undefined ? 'ungrouped' : `series:${c.series_id}`
     let g = byKey.get(key)
     if (!g) {
-      const meta = c.seriesId != null ? metaById.get(String(c.seriesId)) : undefined
+      const meta = c.series_id != null ? metaById.get(String(c.series_id)) : undefined
       g = {
         key,
-        seriesId: c.seriesId ?? null,
+        series_id: c.series_id ?? null,
         slug: meta?.slug ?? null,
-        title: c.seriesId == null ? null : String(meta?.title ?? c.seriesTitle ?? '系列'),
+        title: c.series_id == null ? null : String(meta?.title ?? c.series_title ?? '系列'),
         subtitle: String(meta?.subtitle ?? meta?.summary ?? ''),
         sort: num(meta?.sort) ?? groups.length,
-        isUngrouped: c.seriesId == null,
+        isUngrouped: c.series_id == null,
         chapters: [],
       }
       byKey.set(key, g)
       groups.push(g)
     }
-    if (!g.title && c.seriesTitle) g.title = c.seriesTitle
+    if (!g.title && c.series_title) g.title = c.series_title
     g.chapters.push(c)
   }
   return { groups, flat, hasSeries: true }
 }
 
 /** 章号展示：系列内用 chapter_no（缺失则组内序号），未分组用全合集序号（旧行为） */
-export function chapterNoLabel(group: SeriesGroup, chapter: TocChapter, indexInGroup: number): string {
+export function chapter_noLabel(group: SeriesGroup, chapter: TocChapter, indexInGroup: number): string {
   const n = group.isUngrouped
     ? chapter.flatIndex + 1
-    : (chapter.chapterNo ?? indexInGroup + 1)
+    : (chapter.chapter_no ?? indexInGroup + 1)
   return String(n).padStart(2, '0')
 }
 
@@ -178,7 +178,7 @@ export function applySeriesToChapters<T extends Raw>(chapters: T[], collection: 
   if (idHits === chapters.length) {
     return chapters.map((c) => {
       const hit = byId.get(String(c.id))!
-      return { ...c, series_id: hit.seriesId, series_title: hit.seriesTitle }
+      return { ...c, series_id: hit.series_id, series_title: hit.series_title }
     })
   }
   // 标题队列对齐：章数相等且每个标题都能在合集目录里按出现顺序消费掉才用
@@ -193,7 +193,7 @@ export function applySeriesToChapters<T extends Raw>(chapters: T[], collection: 
     const assigned: (TocChapter | undefined)[] = chapters.map((c) => queue.get(String(c.title ?? ''))?.shift())
     if (assigned.every(Boolean)) {
       return chapters.map((c, i) => ({
-        ...c, series_id: assigned[i]!.seriesId, series_title: assigned[i]!.seriesTitle,
+        ...c, series_id: assigned[i]!.series_id, series_title: assigned[i]!.series_title,
       }))
     }
   }
@@ -208,9 +208,9 @@ export type TechPost = Raw & {
   title: string
   summary: string
   type: string
-  effectiveAccess: string
+  effective_access: string
   categorySlug: string | null
-  categoryName: string | null
+  category_name: string | null
   dateLabel: string
   minutes: number
   href: string
@@ -232,7 +232,7 @@ export function postListTotal(raw: unknown): number {
   if (Array.isArray(raw)) return raw.length
   if (raw && typeof raw === 'object') {
     const r = raw as Raw
-    const t = num(r.total ?? r.count ?? r.postCount)
+    const t = num(r.total ?? r.count ?? r.post_count)
     if (t !== null) return t
   }
   return normalizePostList(raw).length
@@ -243,13 +243,13 @@ export function categoryOfPost(raw: Raw): { slug: string | null; name: string | 
   const slug = raw.category_slug ?? raw.categorySlug ?? cat?.slug
     ?? (typeof raw.category === 'string' ? raw.category : null)
     ?? (raw.category_id != null ? String(raw.category_id) : null)
-  const name = raw.category_name ?? raw.categoryName ?? cat?.name ?? cat?.title
+  const name = raw.category_name ?? raw.category_name ?? cat?.name ?? cat?.title
     ?? (typeof raw.category === 'string' ? raw.category : null)
   return { slug: slug ? String(slug) : null, name: name ? String(name) : null }
 }
 
 function dateLabelOf(raw: Raw): string {
-  const v = raw.published_at ?? raw.publishedAt ?? raw.created_at ?? raw.createdAt ?? raw.date
+  const v = raw.published_at ?? raw.publishedAt ?? raw.created_at ?? raw.created_at ?? raw.date
   if (!v) return ''
   const d = new Date(String(v).replace(' ', 'T'))
   if (Number.isNaN(d.getTime())) return String(v).slice(0, 10)
@@ -267,9 +267,9 @@ export function normalizeTechPost(raw: Raw): TechPost {
     title: String(raw.title ?? ''),
     summary: String(raw.summary ?? raw.excerpt ?? raw.description ?? raw.subtitle ?? ''),
     type: String(raw.type ?? 'article'),
-    effectiveAccess: String(raw.effectiveAccess ?? raw.effective_access ?? raw.access ?? 'free'),
+    effective_access: String(raw.effective_access ?? raw.effective_access ?? raw.access ?? 'free'),
     categorySlug: cat.slug,
-    categoryName: cat.name,
+    category_name: cat.name,
     dateLabel: dateLabelOf(raw),
     minutes: num(raw.minutes) ?? (chars ? Math.max(1, Math.round(chars / 500)) : 0),
     href: `/tech/${encodeURIComponent(slug ?? String(raw.id ?? ''))}`,

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /* 章程 v5 P7：技术分享有内容才进导航，无内容隐藏（不许空白页上线） */
 const { hasTech } = useHasTechContent()
+const { isUser, userLabel, refresh } = useIdentity()
+onMounted(() => { refresh() })
 </script>
 
 <template>
@@ -17,6 +19,8 @@ const { hasTech } = useHasTechContent()
         <a class="nav__link" href="/paid">知识付费</a>
       </nav>
       <div class="nav__actions">
+        <NuxtLink v-if="isUser" class="nav__link" to="/account">{{ userLabel }}</NuxtLink>
+        <NuxtLink v-else class="nav__link" to="/login">登录</NuxtLink>
         <a class="btn btn--primary" href="/#contact">联系我</a>
       </div>
       <button class="nav__toggle" type="button" aria-expanded="false" aria-label="打开菜单">

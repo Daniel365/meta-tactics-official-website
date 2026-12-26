@@ -13,7 +13,7 @@ useHead({ title: '后台 · 支付配置' })
 type ConfigItem = {
   key: string; label: string; description: string
   type: 'string' | 'number' | 'boolean' | 'enum' | 'url' | 'path' | 'secret'
-  placeholder: string | null
+  placeholder: string | null; min: number | null; max: number | null
   value: string | number | boolean; configured: boolean; has_db_value: boolean
   source_label: string; decrypt_error: boolean
 }
@@ -38,6 +38,7 @@ type ChannelTemplate = {
 type CheckoutChoice = { channel_type: string; channel_label: string; value: string; label: string; supported: boolean }
 type Payload = {
   channels: ChannelCard[]; general: ConfigItem[]
+  general_summary?: { payment_enabled: boolean; payment_manual_enabled: boolean; summary: string }
   checkout_options: CheckoutOption[]; checkout_choices: CheckoutChoice[]; templates: ChannelTemplate[]
   config_field_labels: Record<string, string>
 }
@@ -226,7 +227,7 @@ const CONFIG_KEY_ALIASES: Record<string, string> = {
   platformCertSerialNo: 'platform_cert_serial_no', platformSerial: 'platform_cert_serial_no',
   platform_serial: 'platform_cert_serial_no',
   platformPublicKey: 'platform_public_key', privateKey: 'private_key',
-  refundNotifyUrl: 'refund_notify_url', webhookToleranceSeconds: 'webhook_tolerance_seconds',
+  refund_notifyUrl: 'refund_notify_url', webhookToleranceSeconds: 'webhook_tolerance_seconds',
   gatewayUrl: 'gateway_url', publicKey: 'alipay_public_key', public_key: 'alipay_public_key',
   alipayPublicKey: 'alipay_public_key',
   returnUrl: 'return_url', sellerId: 'seller_id',
@@ -544,7 +545,8 @@ const ACTION_LABEL: Record<string, string> = { update: '将更新', keep: '保�
     <section class="pay-card">
       <header class="pay-card__head pay-card__head--row">
         <h2>通用配置</h2>
-        <span class="pay-desc pay-desc--inline">手工开通与支付事件等通用设置。</span>
+        <span v-if="data?.general_summary" class="pay-tag is-ok">{{ data.general_summary.summary }}</span>
+        <span class="pay-desc pay-desc--inline">真实支付总开关、手工开通、订单超时、退款审核与支付事件等通用设置；手工开通是现阶段主通道，与真实总开关无关。</span>
         <Button class="pay-save" size="sm" :disabled="saving === 'general' || !generalDirty.length" @click="saveGeneral">
           <Loader2 v-if="saving === 'general'" class="animate-spin" />{{ saving === 'general' ? '保存中…' : `保存通用配置${generalDirty.length ? `（${generalDirty.length}）` : ''}` }}
         </Button>
@@ -568,6 +570,8 @@ const ACTION_LABEL: Record<string, string> = { update: '将更新', keep: '保�
           </span>
           <Input v-else-if="item.type === 'secret'" type="text" :id="`pay-${item.key}`" v-model="drafts[item.key]" autocomplete="off"
             :placeholder="item.decrypt_error ? '无法解密，请重新填写' : item.configured ? '已配置，留空不改' : '未配置'" />
+          <Input v-else-if="item.type === 'number'" type="number" :id="`pay-${item.key}`" v-model.number="drafts[item.key]"
+            :min="item.min ?? undefined" :max="item.max ?? undefined" step="1" :placeholder="item.placeholder ?? undefined" />
           <Input v-else :id="`pay-${item.key}`" v-model="drafts[item.key]" :placeholder="item.placeholder ?? undefined" />
           <Button v-if="item.has_db_value" variant="ghost" size="sm" class="pay-reset" :disabled="resetting === item.key" @click="resetTarget = item">
             <Loader2 v-if="resetting === item.key" class="animate-spin" /><RotateCcw v-else />恢复默认

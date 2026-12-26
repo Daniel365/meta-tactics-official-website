@@ -1,6 +1,8 @@
 <script setup lang="ts">
 const appConfig = useAppConfig()
 const { data: profile } = await useProfile()
+const { data: siteMeta } = await useFetch<any>('/api/site/meta', { default: () => ({}) })
+useState<any>('site_meta', () => null).value = siteMeta.value
 const route = useRoute()
 // 首页 / 知识库书架 / 阅读页都是沉浸式页面：不挂站点导航与页脚
 const immersive = computed(() => route.path === '/' || route.path === '/paid' || route.path.startsWith('/wiki') || route.path.startsWith('/books') || route.path.startsWith('/tech'))
@@ -24,6 +26,14 @@ if (import.meta.client) {
   }
 }
 useHead({
+  meta: computed(() => [
+    ...(route.path.startsWith('/admin') || route.path.startsWith('/account')
+      ? [{ name: 'robots', content: 'noindex,nofollow' }] : []),
+    ...(siteMeta.value?.baidu_site_verification ? [{ name: 'baidu-site-verification', content: siteMeta.value.baidu_site_verification }] : []),
+    ...(siteMeta.value?.google_site_verification ? [{ name: 'google-site-verification', content: siteMeta.value.google_site_verification }] : []),
+    ...(siteMeta.value?.bing_site_verification ? [{ name: 'msvalidate.01', content: siteMeta.value.bing_site_verification }] : []),
+    { name: 'theme-color', content: '#090B0E' },
+  ]),
   script: [
     { innerHTML: "document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700);document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)" },
   ],
@@ -36,16 +46,6 @@ useHead({
     'data-ground': 'sage',
   },
   titleTemplate: (title) => title ? `${title} · Daniel` : '元弈官网 · Daniel',
-  meta: [
-    { name: 'description', content: profile.value?.tagline?.replace(/\n/g, '') || appConfig.brand.description },
-    { name: 'site-kind', content: 'software' },
-    { name: 'page-type', content: 'software' },
-    { name: 'theme-color', content: '#090B0E' },
-    { property: 'og:type', content: 'website' },
-    { property: 'og:title', content: '元弈官网 · Daniel' },
-    { property: 'og:description', content: profile.value?.tagline?.replace(/\n/g, '') || appConfig.brand.description },
-    { name: 'twitter:card', content: 'summary_large_image' },
-  ],
 })
 </script>
 
@@ -73,7 +73,7 @@ useHead({
               <p class="footer__lede">{{ appConfig.brand.tagline }}。</p>
             </div>
             <div class="span-2 footer__col"><h3>内容</h3><ul><li><a href="/wiki">知识库</a></li><li v-if="hasTech"><a href="/tech">技术分享</a></li><li><a href="/paid">知识付费</a></li></ul></div>
-            <div class="span-2 footer__col"><h3>关于</h3><ul><li><a href="/">个人主页</a></li><li><a href="/admin">后台</a></li></ul></div>
+            <div class="span-2 footer__col"><h3>关于</h3><ul><li><a href="/about">关于元弈</a></li><li><a href="/author/daniel">作者</a></li><li><a href="/account">我的账号</a></li><li><a href="/admin">后台</a></li></ul></div>
             <div class="span-2 footer__col"><h3>联系</h3><ul><li><a href="/#contact">名片</a></li><li><a href="/#contact">联系方式</a></li></ul></div>
           </div>
           <ContactCard variant="inline" class="footer__contact" />

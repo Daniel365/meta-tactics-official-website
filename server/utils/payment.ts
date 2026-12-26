@@ -9,7 +9,7 @@ import {
 } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { useDb } from './db'
-import { cfgBool, cfgString, listConfig } from './config'
+import { cfgBool, cfgNumber, cfgString, configSource, listConfig, updateConfig } from './config'
 import {
   ensurePaymentChannelConfigSchema,
   getPaymentChannelConfig,
@@ -32,7 +32,13 @@ import { ensureContentSchema } from './content'
  * - app_code='official'，biz_order_no 前缀 OF，payment_no 前缀 PAYOF，金额一律整数分；
  * - 商品快照建单时锁定（名称/单价/数量/权益版本 + snapshot_hash），事后改价不影响存量单；
  * - 履约只认验签回调（微信/支付宝 notify）或主动查单的渠道结果，不认支付成功页跳转；
- * - 渠道开关默认关、未配置不假下单：个人收款码 + 后台手工开通保留为补录通道；
+ * - 真实支付总开关（payment_enabled）只挡真实渠道新单：新单须总开关开 + 渠道
+ *   status=1 + 商户参数齐 + 结算方式已接通；总开关不挡手工开通、已建订单的
+ *   事件履约（notify/查单/支付事件）与退款。手工开通（payment_manual_enabled，
+ *   官网默认开、现阶段主通道）只看自己的开关，与总开关无关；
+ * - 订单超时 / 事件时间窗 / 退款审核读通用配置（payment_order_timeout_minutes /
+ *   payment_event_timestamp_tolerance_seconds / payment_refund_requires_review），
+ *   支付宝 timeout_express 与微信 time_expire 由订单超时派生；
  * - 各项目独立商户主体：官网商户参数进支付渠道专用表 payment_channel_configs
  *   （app_code='official'，整段加密；旧 payment.wechat.* 与 payment.alipay.* 键仅双读回落一版），不复制别项目密钥，
  *   密钥不进日志/响应（错误信息只报渠道 code 与配置键名，绝不回显值）。
@@ -109,8 +115,18 @@ CREATE INDEX IF NOT EXISTS idx_pay_refunds_status ON pay_refunds(status, id DESC
   // PAY4：存渠道支付参数（微信 code_url / 支付宝跳转 URL），幂等重放直接回同一参数，
   // 不重复向渠道下单。存量库增量加列，新库同样走这里补齐。
   const cols = db.prepare('PRAGMA table_info(pay_orders)').all() as { name: string }[]
-  if (!cols.some((c) => c.name === 'pay_url'))
-    db.exec('ALTER TABLE pay_orders ADD COLUMN pay_url TEXT')
+  const addOrderCol = (col: string, ddl: string) => { if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE pay_orders ADD COLUMN ${ddl}`) }
+  addOrderCol('pay_url', 'pay_url TEXT')
+  addOrderCol('user_id', 'user_id INTEGER')
+  addOrderCol('intent_type', "intent_type TEXT NOT NULL DEFAULT ''")
+  addOrderCol('entry_source', "entry_source TEXT NOT NULL DEFAULT ''")
+  addOrderCol('checkout_kind_snapshot', "checkout_kind_snapshot TEXT NOT NULL DEFAULT ''")
+  addOrderCol('presentation', "presentation TEXT NOT NULL DEFAULT ''")
+  const entCols = db.prepare('PRAGMA table_info(entitlements)').all() as { name: string }[]
+  const addEntCol = (col: string, ddl: string) => { if (!entCols.some((c) => c.name === col)) db.exec(`ALTER TABLE entitlements ADD COLUMN ${ddl}`) }
+  addEntCol('user_id', 'user_id INTEGER')
+  addEntCol('grant_source', "grant_source TEXT NOT NULL DEFAULT ''")
+  addEntCol('source_order_no', "source_order_no TEXT NOT NULL DEFAULT ''")
 }
 
 /* ---------------------------------------------------------- 渠道开关 */
@@ -120,7 +136,46 @@ CREATE INDEX IF NOT EXISTS idx_pay_refunds_status ON pay_refunds(status, id DESC
  * 序列号，支付宝跳转要应用私钥与支付宝公钥），缺回调地址就算下单成功也收不到回调。
  * 不支持的组合 available 恒 false 并明示原因，下单直接 409，不假下单。
  */
-export function channelState(channel: string) {
+const PAYMENT_ENABLED_BACKFILL_MARKER = 'payment_enabled_backfill_v1'
+
+/**
+ * payment_enabled 首次回填（保行为）：从未显式配置（无 DB 行、无 env）时，
+ * 任一真实渠道 status=1 且商户参数齐（结算方式必填项全填）则回填开，否则关，
+ * 写规范键并落标记，只跑一次；之后管理员改开关/恢复默认都不再被回填顶掉。
+ * 已有显式配置（DB/env）只落标记、不改值。
+ */
+export function ensurePaymentEnabledBackfill(): boolean {
+  const db = useDb()
+  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+  const done = db.prepare('SELECT value FROM settings WHERE key = ?').get(PAYMENT_ENABLED_BACKFILL_MARKER)
+  if (done) return cfgBool('payment_enabled')
+  if (configSource('payment_enabled') !== 'default') {
+    db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES(?, datetime(\'now\'))')
+      .run(PAYMENT_ENABLED_BACKFILL_MARKER)
+    return cfgBool('payment_enabled')
+  }
+  const ready = listPaymentChannelConfigs()
+    .some((view) => view.status === 1 && channelStateRaw(view.channel).configured)
+  updateConfig({ payment_enabled: ready }, 'system（支付通用配置首次回填）')
+  db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES(?, datetime(\'now\'))')
+    .run(PAYMENT_ENABLED_BACKFILL_MARKER)
+  return ready
+}
+
+/** 真实支付总开关（只挡真实渠道新单） */
+export function paymentEnabled(): boolean {
+  return ensurePaymentEnabledBackfill()
+}
+/** 手工开通开关（与真实总开关无关） */
+/** 用户侧手工支付已删除（2026-12-26 定版）：恒关，存量手工单只保留后台确认/退款回收。 */
+export function paymentManualEnabled(): boolean {
+  return false
+}
+export function paymentOrderTimeoutMinutes(): number {
+  return cfgNumber('payment_order_timeout_minutes')
+}
+
+function channelStateRaw(channel: string) {
   const view = getPaymentChannelConfig(channel)
   const adapter = hasPaymentAdapter(channel)
   const option = paymentCheckoutOption(channel, view?.checkout_kind ?? '')
@@ -159,7 +214,22 @@ export function channelState(channel: string) {
     adapter_label: option ? `可结算 · ${option.presentation_label}` : unsupported_reason,
     configured: !!option && !!view && missing.length === 0,
     missing,
-    available: !!option && enabled && missing.length === 0,
+    // 不含真实总开关的履约可用性：已建订单的 notify/查单履约只看这一项
+    fulfillment_available: !!option && enabled && missing.length === 0,
+  }
+}
+
+/**
+ * 渠道状态：available = 真实总开关 + 渠道 status + 参数齐 + 结算已接通（新单口径）；
+ * fulfillment_available 不含总开关（已建订单履约口径，总开关关闭不挡履约）。
+ */
+export function channelState(channel: string) {
+  const raw = channelStateRaw(channel)
+  const payment_enabled = paymentEnabled()
+  return {
+    ...raw,
+    payment_enabled,
+    available: payment_enabled && raw.fulfillment_available,
   }
 }
 
@@ -177,11 +247,9 @@ export function paymentChannels() {
         missing_count: missing.length,
       }
     }),
-    manual: {
-      enabled: cfgBool('payment.manual_enabled'),
-      hint: cfgString('payment.manual_hint'),
-    },
-    event_secret_configured: Boolean(cfgString('payment.event_secret').trim()),
+    payment_enabled: paymentEnabled(),
+    order_timeout_minutes: paymentOrderTimeoutMinutes(),
+    event_secret_configured: Boolean(cfgString('payment_event_secret').trim()),
   }
 }
 
@@ -194,15 +262,23 @@ export function adminPaymentChannelsView() {
     .map((i: any) => ({
       key: i.key, group: i.group, label: i.label, description: i.description,
       type: i.type, options: i.options, min: i.min, max: i.max,
-      placeholder: i.placeholder, env_name: i.envName, default_value: i.defaultValue,
-      value: i.value, configured: i.configured, has_db_value: i.hasDbValue,
-      source: i.source, source_label: i.sourceLabel, env_error: i.envError,
-      decrypt_error: i.decryptError, restart_required: i.restartRequired,
-      updated_at: i.updatedAt, updated_by: i.updatedBy,
+      placeholder: i.placeholder, env_name: i.env_name, default_value: i.default_value,
+      value: i.value, configured: i.configured, has_db_value: i.has_db_value,
+      source: i.source, source_label: i.source_label, env_error: i.env_error,
+      decrypt_error: i.decrypt_error, restart_required: i.restart_required,
+      updated_at: i.updated_at, updated_by: i.updated_by,
     }))
+  const realOn = paymentEnabled()
+  const manualOn = paymentManualEnabled()
   return {
     ok: true,
     app_code: PAYMENT_CHANNEL_APP_CODE,
+    // 通用卡顶部摘要（标签后端定义，前端不展示字段名）
+    general_summary: {
+      payment_enabled: realOn,
+      payment_manual_enabled: false,
+      summary: `真实：${realOn ? '开' : '关'}`,
+    },
     channels: listPaymentChannelConfigs().map((view) => ({
       ...paymentChannelAdminView(view),
       state: (() => {
@@ -240,13 +316,32 @@ export function getOrder(bizOrderNo: string, db: DatabaseSync = useDb()): OrderR
   return db.prepare('SELECT * FROM pay_orders WHERE biz_order_no = ?').get(bizOrderNo) as OrderRow | undefined
 }
 
+export function normalizeSnapshot(raw: string) {
+  try {
+    const v = JSON.parse(raw)
+    return {
+      snapshot_version: v.snapshot_version ?? 1,
+      intent_type: v.intent_type ?? (v.kind === 'collection' ? 'paid_collection' : v.kind === 'post' ? 'paid_post' : ''),
+      collection_id: v.collection_id ?? v.collectionId ?? null,
+      post_id: v.post_id ?? v.postId ?? null,
+      slug: v.slug ?? '', title: v.title ?? '',
+      unit_price_fen: v.unit_price_fen ?? v.unitPriceFen ?? null,
+      quantity: v.quantity ?? 1,
+      entitlement_version: v.entitlement_version ?? v.entitlementVersion ?? 1,
+    }
+  } catch { return { snapshot_version: 1 } }
+}
 export function publicOrder(o: OrderRow) {
+  const row = o as OrderRow & Record<string, any>
   return {
-    appCode: o.app_code, bizOrderNo: o.biz_order_no, paymentNo: o.payment_no,
-    channel: o.channel, status: o.status, subject: o.subject, amountFen: o.amount_fen,
-    snapshot: JSON.parse(o.snapshot), snapshotHash: o.snapshot_hash,
-    idempotencyKey: o.idempotency_key, paidAt: o.paid_at, expiresAt: o.expires_at,
-    createdAt: o.created_at,
+    app_code: o.app_code, biz_order_no: o.biz_order_no, payment_no: o.payment_no,
+    channel: o.channel, status: o.status, subject: o.subject, amount_fen: o.amount_fen,
+    user_id: row.user_id ?? null, intent_type: row.intent_type ?? '', entry_source: row.entry_source ?? '',
+    checkout_kind: row.checkout_kind_snapshot ?? '', presentation: row.presentation ?? '',
+    collection_id: o.collection_id, post_id: o.post_id,
+    snapshot: normalizeSnapshot(o.snapshot), snapshot_hash: o.snapshot_hash,
+    idempotency_key: o.idempotency_key, paid_at: o.paid_at, expires_at: o.expires_at,
+    created_at: o.created_at,
   }
 }
 
@@ -270,7 +365,7 @@ export type ChannelPayment = {
  * 绝不留一笔「以为能付」的假单。manual 建待手工确认单。
  */
 export async function createOrder(input: {
-  userKey: string; channel: PayChannel; collectionId?: number | null; postId?: number | null
+  userKey: string; userId?: number | null; intentType?: string; entrySource?: string; channel: PayChannel; collectionId?: number | null; postId?: number | null
   idempotencyKey?: string; attempt?: number
   /** 支付宝支付完成跳回的站内路径（只认 /paid、/courses 开头，域名取配置中心） */
   returnPath?: string
@@ -295,27 +390,16 @@ export async function createOrder(input: {
     if (!c || c.status !== 'published') throw createError({ statusCode: 404, message: '合集不存在' })
     if (c.access !== 'paid' || !(c.price > 0)) throw createError({ statusCode: 400, message: '该合集无需付费' })
     subject = c.title; amountFen = c.price
-    snapshot = { kind: 'collection', collectionId: c.id, slug: c.slug, title: c.title, unitPriceFen: c.price, quantity: 1, entitlementVersion: 1 }
+    snapshot = { snapshot_version: 2, intent_type: 'paid_collection', collection_id: c.id, post_id: null, slug: c.slug, title: c.title, unit_price_fen: c.price, quantity: 1, entitlement_version: 1 }
   } else {
     const p = db.prepare('SELECT id, slug, title, access, price, status, collection_id FROM posts WHERE id = ?').get(postId) as any
     if (!p || p.status !== 'published') throw createError({ statusCode: 404, message: '文章不存在' })
     if (!(p.price > 0)) throw createError({ statusCode: 400, message: '该单篇未单独售价，请购买所属合集' })
     subject = p.title; amountFen = p.price
-    snapshot = { kind: 'post', postId: p.id, slug: p.slug, title: p.title, unitPriceFen: p.price, quantity: 1, entitlementVersion: 1 }
+    snapshot = { snapshot_version: 2, intent_type: 'paid_post', collection_id: null, post_id: p.id, slug: p.slug, title: p.title, unit_price_fen: p.price, quantity: 1, entitlement_version: 1 }
   }
   if (!Number.isInteger(amountFen) || amountFen <= 0)
     throw createError({ statusCode: 400, message: '商品价格无效（须为正整数分）' })
-
-  if (channel === 'manual') {
-    if (!cfgBool('payment.manual_enabled'))
-      throw createError({ statusCode: 409, message: '手工开通通道已关闭' })
-  } else {
-    const st = channelState(channel)
-    if (!st.checkout_supported)
-      throw createError({ statusCode: 409, message: `${st.unsupported_reason}，不能下单；请走个人收款码 + 后台手工开通` })
-    if (!st.available)
-      throw createError({ statusCode: 409, message: `${st.name}未开通（开关未开或商户参数未填齐${st.missing.length ? `，还缺：${st.missing.join('、')}` : ''}），请走个人收款码 + 后台手工开通` })
-  }
 
   const attempt = Number.isInteger(input.attempt) && (input.attempt as number) >= 1 ? (input.attempt as number) : 1
   const bizOrderNo = genBizOrderNo()
@@ -336,17 +420,36 @@ export async function createOrder(input: {
     }
     return { order: getOrder(existing.biz_order_no, db)!, replayed: true, payment }
   }
+
+  // 新单 gate（幂等重放已建订单不挡）：手工只看手工开关；真实须总开关 + 渠道
+  // status + 参数齐 + 结算已接通
+  if (channel === 'manual') {
+    throw createError({ statusCode: 409, message: '手工支付已下线，支付尚未开通时不能下单' })
+  } else {
+    const st = channelState(channel)
+    if (!st.payment_enabled)
+      throw createError({ statusCode: 409, message: '真实支付已关闭，暂时不能在线下单；手工开通通道以付费墙提示为准' })
+    if (!st.checkout_supported)
+      throw createError({ statusCode: 409, message: `${st.unsupported_reason}，不能下单；暂时不能在线下单` })
+    if (!st.available)
+      throw createError({ statusCode: 409, message: `${st.name}未开通（渠道开关未开或商户参数未填齐${st.missing.length ? `，还缺：${st.missing.join('、')}` : ''}），暂时不能在线下单` })
+  }
+
   const snapshotText = JSON.stringify(snapshot)
   const snapshotHash = createHash('sha256').update(snapshotText).digest('hex')
-  const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString()
+  const expiresAt = new Date(Date.now() + paymentOrderTimeoutMinutes() * 60_000).toISOString()
+  const channelView = getPaymentChannelConfig(channel)
+  const checkoutOption = paymentCheckoutOption(channel, channelView?.checkout_kind ?? '')
   db.prepare(
-    `INSERT INTO pay_orders(app_code, biz_order_no, payment_no, channel, status, user_key,
+    `INSERT INTO pay_orders(app_code, biz_order_no, payment_no, channel, status, user_key, user_id,
+       intent_type, entry_source, checkout_kind_snapshot, presentation,
        collection_id, post_id, subject, amount_fen, snapshot, snapshot_hash, idempotency_key, expires_at)
-     VALUES('official', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(bizOrderNo, channel === 'manual' ? null : genPaymentNo(), channel, userKey,
+     VALUES('official', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(bizOrderNo, genPaymentNo(), channel, userKey, input.userId ?? null,
+    String(input.intentType || snapshot.intent_type || ''), String(input.entrySource || '').slice(0, 60),
+    channelView?.checkout_kind ?? '', checkoutOption?.presentation ?? '',
     collectionId, postId, subject, amountFen, snapshotText, snapshotHash, idempotencyKey, expiresAt)
   const order = getOrder(bizOrderNo, db)!
-  if (channel === 'manual') return { order, replayed: false, payment: null }
   const payment = await placeChannelOrder(order, input.returnPath, db)
   return { order: getOrder(bizOrderNo, db)!, replayed: false, payment }
 }
@@ -374,7 +477,7 @@ async function placeChannelOrder(
   if (!option)
     throw createError({
       statusCode: 409,
-      message: `${paymentChannelLabel(channel)}当前结算方式暂未接通，不能下单；请走个人收款码 + 后台手工开通`,
+      message: `${paymentChannelLabel(channel)}当前结算方式暂未接通，不能下单；暂时不能在线下单`,
     })
   try {
     const payment = option.channel === 'wechat' && option.value === 'native_qr'
@@ -511,8 +614,9 @@ async function wechatNativeOrder(order: OrderRow): Promise<ChannelPayment> {
     description: order.subject.slice(0, 120),
     out_trade_no: order.biz_order_no,
     notify_url: c.notify_url,
-    // 与订单 expires_at 对齐，过期未付自动关单
-    ...(order.expires_at ? { time_expire: new Date(order.expires_at).toISOString().replace(/\.\d{3}Z$/, '+00:00') } : {}),
+    // 由订单超时派生：与订单 expires_at 对齐（建单时按 payment_order_timeout_minutes 生成）
+    time_expire: new Date(order.expires_at ?? Date.now() + paymentOrderTimeoutMinutes() * 60_000)
+      .toISOString().replace(/\.\d{3}Z$/, '+00:00'),
     amount: { total: order.amount_fen, currency: 'CNY' },
   })
   if (!res?.code_url) throw new Error('Native 下单成功但未返回 code_url')
@@ -618,6 +722,15 @@ function alipayReturnAddress(returnPath?: string): string {
   return c.return_url
 }
 
+/** 支付宝 timeout_express 由订单超时派生：按订单剩余有效期（分钟，向上取整） */
+function alipayTimeoutExpress(order: OrderRow): string {
+  const remainMs = order.expires_at ? new Date(order.expires_at).getTime() - Date.now() : NaN
+  const minutes = Number.isFinite(remainMs) && remainMs > 0
+    ? Math.ceil(remainMs / 60_000)
+    : paymentOrderTimeoutMinutes()
+  return `${Math.max(1, minutes)}m`
+}
+
 function alipayPagePayOrder(order: OrderRow, returnPath?: string): ChannelPayment {
   const c = alipayCfg()
   const return_url = alipayReturnAddress(returnPath)
@@ -628,7 +741,7 @@ function alipayPagePayOrder(order: OrderRow, returnPath?: string): ChannelPaymen
       product_code: 'FAST_INSTANT_TRADE_PAY',
       total_amount: fenToYuan(order.amount_fen),
       subject: order.subject.slice(0, 120),
-      timeout_express: '30m',
+      timeout_express: alipayTimeoutExpress(order),
     },
     { notify_url: c.notify_url, ...(return_url ? { return_url } : {}) },
   )
@@ -648,7 +761,7 @@ async function alipayFaceToFaceOrder(order: OrderRow): Promise<ChannelPayment> {
       out_trade_no: order.biz_order_no,
       total_amount: fenToYuan(order.amount_fen),
       subject: order.subject.slice(0, 120),
-      timeout_express: '30m',
+      timeout_express: alipayTimeoutExpress(order),
     },
     { notify_url: c.notify_url },
   )
@@ -776,7 +889,7 @@ export async function syncOrderFromChannel(
 ): Promise<OrderRow> {
   if (order.status !== 'pending' || (order.channel !== 'wechat' && order.channel !== 'alipay'))
     return order
-  if (!channelState(order.channel as 'wechat' | 'alipay').available) return order
+  if (!channelState(order.channel as 'wechat' | 'alipay').fulfillment_available) return order
   const now = Date.now()
   if (now - (lastChannelSync.get(order.biz_order_no) ?? 0) < 2500) return order
   lastChannelSync.set(order.biz_order_no, now)
@@ -788,14 +901,14 @@ export async function syncOrderFromChannel(
       eventId: `channel-query:${order.channel}:${order.biz_order_no}:${q.tradeNo ?? ''}`,
       type: 'payment.paid', appCode: PAY_APP_CODE, bizOrderNo: order.biz_order_no,
       paymentNo: order.payment_no ?? '', channel: order.channel,
-      channelTradeNo: q.tradeNo, amountFen: order.amount_fen, paidAt: q.paidAt,
+      channelTradeNo: q.tradeNo, amount_fen: order.amount_fen, paidAt: q.paidAt,
     }, db)
   } else if (q.status === 'closed') {
     applyPaymentEvent({
       eventId: `channel-query-closed:${order.channel}:${order.biz_order_no}`,
       type: 'payment.closed', appCode: PAY_APP_CODE, bizOrderNo: order.biz_order_no,
       paymentNo: order.payment_no ?? '', channel: order.channel,
-      channelTradeNo: q.tradeNo, amountFen: order.amount_fen,
+      channelTradeNo: q.tradeNo, amount_fen: order.amount_fen,
     }, db)
   }
   return getOrder(order.biz_order_no, db) ?? order
@@ -812,7 +925,8 @@ export function handleWechatNotify(
   headers: Record<string, unknown>, rawBody: string, db: DatabaseSync = useDb(),
 ) {
   const c = wechatCfg()
-  if (!channelState('wechat').available)
+  // 已建订单履约不看真实总开关，只看渠道 status + 参数 + 结算接通
+  if (!channelState('wechat').fulfillment_available)
     throw createError({ statusCode: 503, message: '微信支付未开通，拒绝处理回调' })
   const lower: Record<string, string> = {}
   for (const [k, v] of Object.entries(headers ?? {})) lower[k.toLowerCase()] = String(v ?? '')
@@ -866,7 +980,7 @@ export function handleAlipayNotify(
   paramsIn: Record<string, unknown>, db: DatabaseSync = useDb(),
 ) {
   const c = alipayCfg()
-  if (!channelState('alipay').available)
+  if (!channelState('alipay').fulfillment_available)
     throw createError({ statusCode: 503, message: '支付宝未开通，拒绝处理回调' })
   const params: Record<string, string> = {}
   for (const [k, v] of Object.entries(paramsIn ?? {}))
@@ -914,12 +1028,13 @@ export function handleAlipayNotify(
 export const PAY_SIGNATURE_HEADER = 'x-meta-pay-signature'
 export const PAY_TIMESTAMP_HEADER = 'x-meta-pay-timestamp'
 
-/** 与共享内核 event-signature 同构：HMAC-SHA256(secret, timestamp + '.' + rawBody) hex，5 分钟窗 */
+/** 与共享内核 event-signature 同构：HMAC-SHA256(secret, timestamp + '.' + rawBody) hex，时间窗读通用配置 */
 export function verifyEventSignature(rawBody: string, timestamp: string, signature: string): boolean {
-  const secret = cfgString('payment.event_secret').trim()
+  const secret = cfgString('payment_event_secret').trim()
   if (!secret || !signature) return false
   const ts = Number(timestamp)
-  if (!Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) return false
+  const tolerance = cfgNumber('payment_event_timestamp_tolerance_seconds')
+  if (!Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > tolerance) return false
   const expected = createHmac('sha256', secret).update(`${timestamp}.${rawBody}`, 'utf8').digest('hex')
   const got = signature.trim().toLowerCase()
   if (!/^[0-9a-f]{64}$/.test(got)) return false
@@ -958,16 +1073,20 @@ export function applyPaymentEvent(ev: PaymentEvent, db: DatabaseSync = useDb()) 
         result = 'already_paid'
       } else if (order.status === 'pending') {
         // 写 entitlement（与手工开通同表）；已有同项授权则复用，不重复授权
+        const orderUserId = (order as any).user_id ?? null
         const dup = db.prepare(
-          `SELECT id FROM entitlements WHERE user_key = ? AND
+          `SELECT id FROM entitlements WHERE
+           ((? IS NOT NULL AND user_id = ?) OR (? IS NULL AND user_key = ?)) AND
            ((collection_id IS NULL AND ? IS NULL) OR collection_id = ?) AND
            ((post_id IS NULL AND ? IS NULL) OR post_id = ?)`,
-        ).get(order.user_key, order.collection_id, order.collection_id, order.post_id, order.post_id) as { id: number } | undefined
+        ).get(orderUserId, orderUserId, orderUserId, order.user_key, order.collection_id, order.collection_id, order.post_id, order.post_id) as { id: number } | undefined
         let entitlementId = dup?.id ?? null
         if (!entitlementId) {
-          const r = db.prepare('INSERT INTO entitlements(user_key, post_id, collection_id) VALUES(?, ?, ?)')
-            .run(order.user_key, order.post_id, order.collection_id)
+          const r = db.prepare('INSERT INTO entitlements(user_key, user_id, post_id, collection_id, grant_source, source_order_no) VALUES(?, ?, ?, ?, ?, ?)')
+            .run(order.user_key, orderUserId, order.post_id, order.collection_id, 'payment', order.biz_order_no)
           entitlementId = Number(r.lastInsertRowid)
+        } else if (orderUserId) {
+          db.prepare('UPDATE entitlements SET user_id = COALESCE(user_id, ?) WHERE id = ?').run(orderUserId, entitlementId)
         }
         db.prepare(
           `UPDATE pay_orders SET status = 'paid', payment_no = COALESCE(payment_no, ?),
@@ -1019,7 +1138,7 @@ export function applyPaymentEvent(ev: PaymentEvent, db: DatabaseSync = useDb()) 
 export function listOrders(db: DatabaseSync = useDb(), limit = 100) {
   ensurePaymentSchema(db)
   return (db.prepare('SELECT * FROM pay_orders ORDER BY id DESC LIMIT ?').all(limit) as OrderRow[])
-    .map((o) => ({ ...publicOrder(o), userKey: o.user_key, channelTradeNo: o.channel_trade_no }))
+    .map((o) => ({ ...publicOrder(o), user_key: o.user_key, channel_trade_no: o.channel_trade_no }))
 }
 
 export function requestRefund(bizOrderNo: string, reason: string, requestedBy: string, db: DatabaseSync = useDb()) {
@@ -1032,11 +1151,54 @@ export function requestRefund(bizOrderNo: string, reason: string, requestedBy: s
   ).get(bizOrderNo)
   if (open) throw createError({ statusCode: 409, message: '该订单已有进行中的退款申请' })
   const refundNo = genRefundNo()
-  db.prepare(
-    `INSERT INTO pay_refunds(refund_no, biz_order_no, payment_no, amount_fen, reason, status, requested_by)
-     VALUES(?, ?, ?, ?, ?, 'pending_review', ?)`,
-  ).run(refundNo, bizOrderNo, order.payment_no ?? '', order.amount_fen, reason.slice(0, 500), requestedBy)
-  return { refundNo, status: 'pending_review', amountFen: order.amount_fen }
+  const requiresReview = cfgBool('payment_refund_requires_review')
+  if (requiresReview) {
+    db.prepare(
+      `INSERT INTO pay_refunds(refund_no, biz_order_no, payment_no, amount_fen, reason, status, requested_by)
+       VALUES(?, ?, ?, ?, ?, 'pending_review', ?)`,
+    ).run(refundNo, bizOrderNo, order.payment_no ?? '', order.amount_fen, reason.slice(0, 500), requestedBy)
+    return { refund_no: refundNo, status: 'pending_review', amount_fen: order.amount_fen, requires_review: true }
+  }
+  // 审核关闭：发起即按审核通过路径直执行（手工单回收权益，渠道单进入退款中等待渠道退款事件）
+  db.exec('BEGIN')
+  try {
+    const r = db.prepare(
+      `INSERT INTO pay_refunds(refund_no, biz_order_no, payment_no, amount_fen, reason, status, requested_by)
+       VALUES(?, ?, ?, ?, ?, 'pending_review', ?)`,
+    ).run(refundNo, bizOrderNo, order.payment_no ?? '', order.amount_fen, reason.slice(0, 500), requestedBy)
+    const refund = db.prepare('SELECT * FROM pay_refunds WHERE id = ?').get(Number(r.lastInsertRowid)) as any
+    const executed = executeApprovedRefund(refund, order, requestedBy, '退款审核已关闭，发起即执行', db)
+    db.exec('COMMIT')
+    return {
+      refund_no: refundNo, status: executed.status, amount_fen: order.amount_fen,
+      requires_review: false, manual_settled: executed.manualSettled,
+      ...(executed.note ? { note: executed.note } : {}),
+    }
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+}
+
+/**
+ * 审核通过后的执行（调用方负责事务）：手工单即回收权益置 refunded；
+ * 渠道单置 refunding，等待原路退款与 payment.refunded 事件回收权益，不假装已退款。
+ */
+function executeApprovedRefund(
+  refund: any, order: OrderRow | undefined, reviewer: string, note: string, db: DatabaseSync,
+): { status: string; manual_settled: boolean; note?: string } {
+  db.prepare("UPDATE pay_refunds SET status = 'approved', reviewed_by = ?, review_note = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(reviewer, note.slice(0, 500), refund.id)
+  if (order?.channel === 'manual') {
+    // 个人收款码单：管理员已线下退款，执行即回收权益（与 refunded 事件同一回收口径）
+    if (order.entitlement_id) db.prepare('DELETE FROM entitlements WHERE id = ?').run(order.entitlement_id)
+    db.prepare("UPDATE pay_orders SET status = 'refunded', updated_at = datetime('now') WHERE biz_order_no = ?").run(order.biz_order_no)
+    db.prepare("UPDATE pay_refunds SET status = 'success', updated_at = datetime('now') WHERE id = ?").run(refund.id)
+    return { status: 'success', manual_settled: true }
+  }
+  db.prepare("UPDATE pay_orders SET status = 'refunding', updated_at = datetime('now') WHERE biz_order_no = ?")
+    .run(refund.biz_order_no)
+  return { status: 'approved', manual_settled: false, note: '等待渠道退款执行与 payment.refunded 事件回收权益' }
 }
 
 export function listRefunds(db: DatabaseSync = useDb(), limit = 100) {
@@ -1063,20 +1225,9 @@ export function decideRefund(id: number, approve: boolean, reviewer: string, not
   }
   db.exec('BEGIN')
   try {
-    db.prepare("UPDATE pay_refunds SET status = 'approved', reviewed_by = ?, review_note = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(reviewer, note.slice(0, 500), id)
-    if (order?.channel === 'manual') {
-      // 个人收款码单：管理员已线下退款，审核通过即回收权益（与 refunded 事件同一回收口径）
-      if (order.entitlement_id) db.prepare('DELETE FROM entitlements WHERE id = ?').run(order.entitlement_id)
-      db.prepare("UPDATE pay_orders SET status = 'refunded', updated_at = datetime('now') WHERE biz_order_no = ?").run(order.biz_order_no)
-      db.prepare("UPDATE pay_refunds SET status = 'success', updated_at = datetime('now') WHERE id = ?").run(id)
-      db.exec('COMMIT')
-      return { ok: true, status: 'success', manualSettled: true }
-    }
-    db.prepare("UPDATE pay_orders SET status = 'refunding', updated_at = datetime('now') WHERE biz_order_no = ?")
-      .run(refund.biz_order_no)
+    const executed = executeApprovedRefund(refund, order, reviewer, note, db)
     db.exec('COMMIT')
-    return { ok: true, status: 'approved', manualSettled: false, note: '等待渠道退款执行与 payment.refunded 事件回收权益' }
+    return { ok: true, status: executed.status, manual_settled: executed.manualSettled, ...(executed.note ? { note: executed.note } : {}) }
   } catch (e) {
     db.exec('ROLLBACK')
     throw e

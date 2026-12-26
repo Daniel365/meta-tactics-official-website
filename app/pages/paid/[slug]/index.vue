@@ -18,13 +18,13 @@ const chapterSlug = route.params.chapter as string | undefined
 
 type TocItem = {
   id: number; slug: string; title: string; type: string; chapter_no: number | null
-  duration: number; chars: number; effectiveAccess: 'free' | 'paid'; access: string
-  series_id?: number | null; seriesId?: number | null; series_title?: string | null
+  duration: number; chars: number; effective_access: 'free' | 'paid'; access: string
+  series_id?: number | null; series_id?: number | null; series_title?: string | null
 }
 type CollectionDetail = {
   id: number; slug: string; title: string; subtitle: string; summary: string
   board: string; access: string; price: number; cover: string
-  posts: TocItem[]; postCount: number; minutes: number; duration: number
+  posts: TocItem[]; post_count: number; minutes: number; duration: number
   /** 章程 v5 P5：系列分组（后端未落地时缺失，适配层回落平铺旧行为） */
   series?: { id: number; slug?: string; title: string; subtitle?: string; sort?: number; posts?: TocItem[] }[]
 }
@@ -40,7 +40,7 @@ const grouped = computed(() => groupChaptersBySeries(coll.value as any))
 const toc = computed(() => grouped.value.flat as unknown as TocItem[])
 const seriesCount = computed(() => grouped.value.groups.filter((g) => !g.isUngrouped).length)
 /* 整部都付费时，逐章挂「付费」徽标是噪音 —— 目录头统一提示一次就够了 */
-const allPaid = computed(() => toc.value.length > 0 && toc.value.every((c) => c.effectiveAccess === 'paid'))
+const allPaid = computed(() => toc.value.length > 0 && toc.value.every((c) => c.effective_access === 'paid'))
 const isCourse = computed(() => route.path.startsWith('/courses'))
 
 /* 没指定章节就读第一章 */
@@ -53,11 +53,11 @@ if (chapterSlug && !current.value) throw createError({ statusCode: 404, message:
 /* 章节详情：免费给全文；付费未解锁只给 preview + paywall */
 type PostDetail = {
   slug: string; title: string; summary: string; type: string
-  body: string; mediaUrl: string; preview: string
-  unlocked: boolean; effectiveAccess: 'free' | 'paid'; paidSource: 'post' | 'collection' | null
-  price: number; duration: number; previewSeconds: number
-  chapterNo: number | null
-  paywall: null | { postPrice: number; collection: null | { slug: string; title: string; price: number }; hint: string }
+  body: string; media_url: string; preview: string
+  unlocked: boolean; effective_access: 'free' | 'paid'; paid_source: 'post' | 'collection' | null
+  price: number; duration: number; preview_seconds: number
+  chapter_no: number | null
+  paywall: null | { post_price: number; collection: null | { slug: string; title: string; price: number }; hint: string }
 }
 const { data: post, error: postErr, refresh: refreshPost } = await useFetch<PostDetail>(
   () => `/api/posts/${encodeURIComponent(current.value!.slug)}`,
@@ -67,7 +67,7 @@ if (postErr.value && current.value) throw createError({ statusCode: 404, message
 
 /* 解锁后的全文：只在服务端放行后才拉，避免未购用户请求到完整内容 */
 const { data: paidFull, refresh: refreshPaid } = await useFetch<{
-  body: string; mediaUrl: string; duration: number
+  body: string; media_url: string; duration: number
 }>(() => `/api/paid/${encodeURIComponent(current.value!.slug)}`, {
   key: () => `paid-${current.value?.slug}`,
   immediate: false,
@@ -104,11 +104,11 @@ watch([post, paidFull], async () => { await Promise.all([renderBody(), renderPre
 
 /* 在线支付档位：整部合集 / 只看这一篇，价格只展示、后端建单时核价 */
 const checkoutOptions = computed(() => {
-  const opts: { kind: 'collection' | 'post'; id: number; label: string; priceFen: number }[] = []
+  const opts: { kind: 'collection' | 'post'; id: number; label: string; price_fen: number }[] = []
   if (post.value?.paywall?.collection && coll.value)
-    opts.push({ kind: 'collection', id: coll.value.id, label: '整部专题', priceFen: post.value.paywall.collection.price })
-  if (post.value?.paywall?.postPrice && current.value)
-    opts.push({ kind: 'post', id: current.value.id, label: '只看这一篇', priceFen: post.value.paywall.postPrice })
+    opts.push({ kind: 'collection', id: coll.value.id, label: '整部专题', price_fen: post.value.paywall.collection.price })
+  if (post.value?.paywall?.post_price && current.value)
+    opts.push({ kind: 'post', id: current.value.id, label: '只看这一篇', price_fen: post.value.paywall.post_price })
   return opts
 })
 
@@ -122,13 +122,13 @@ async function onUnlocked() {
 const idx = computed(() => (current.value ? toc.value.findIndex((c) => c.id === current.value!.id) : -1))
 const prev = computed(() => (idx.value > 0 ? toc.value[idx.value - 1] : null))
 const next = computed(() => (idx.value >= 0 && idx.value < toc.value.length - 1 ? toc.value[idx.value + 1] : null))
-function seriesTitleOf(c: TocItem | null | undefined) {
+function series_titleOf(c: TocItem | null | undefined) {
   if (!c) return null
   return grouped.value.groups.find((g) => g.chapters.some((x) => x.id === c.id))?.title ?? null
 }
-const currentSeries = computed(() => seriesTitleOf(current.value))
-const prevSeries = computed(() => seriesTitleOf(prev.value))
-const nextSeries = computed(() => seriesTitleOf(next.value))
+const currentSeries = computed(() => series_titleOf(current.value))
+const prevSeries = computed(() => series_titleOf(prev.value))
+const nextSeries = computed(() => series_titleOf(next.value))
 
 function chapterHref(c: TocItem) {
   return isCourse.value ? `/courses/${slug}/${c.slug}` : `/paid/${slug}/${c.slug}`
@@ -160,9 +160,39 @@ function yuan(cents: number) {
   return `¥${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
 }
 
-useHead({
-  title: () => (current.value ? `${current.value.title} · ${coll.value?.title}` : (coll.value?.title ?? '专题')),
-  meta: [{ name: 'description', content: coll.value?.summary ?? '' }],
+const seoOrigin = siteOrigin()
+useSeo(() => {
+  const c: any = coll.value ?? {}
+  const p: any = post.value ?? {}
+  if (!chapterSlug) {
+    const title = c.seo_title || c.title || '专题'
+    const description = c.seo_description || c.summary || c.subtitle || ''
+    const canonical_path = c.canonical_path || `/paid/${slug}`
+    return {
+      title, description, canonical_path,
+      image: c.social_image || c.cover || '',
+      noindex: c.indexable === 0 || c.indexable === false,
+      json_ld: [{
+        '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, description,
+        url: `${seoOrigin}${canonical_path}`,
+        isAccessibleForFree: c.access !== 'paid',
+      }],
+    }
+  }
+  const title = p.seo_title || (current.value ? `${current.value.title} · ${c.title}` : (c.title ?? '专题'))
+  const description = p.seo_description || p.summary || c.summary || ''
+  const canonical_path = p.canonical_path || `/paid/${slug}/${chapterSlug}`
+  return {
+    title, description, canonical_path, type: 'article' as const,
+    image: p.social_image || p.cover || c.social_image || c.cover || '',
+    noindex: p.indexable === false || p.indexable === 0,
+    json_ld: [articleJsonLd({
+      origin: seoOrigin, canonical_path, title, description,
+      image: p.social_image || p.cover || c.social_image || c.cover || '',
+      published_at: p.published_at ?? null, updated_at: p.updated_at ?? null,
+      is_accessible_for_free: p.effective_access !== 'paid',
+    })],
+  }
 })
 </script>
 
@@ -187,7 +217,7 @@ useHead({
 
       <ul class="pd-meta">
         <li v-if="seriesCount">{{ seriesCount }} 个系列</li>
-        <li>{{ coll?.postCount }} {{ isCourse ? '课时' : '章' }}</li>
+        <li>{{ coll?.post_count }} {{ isCourse ? '课时' : '章' }}</li>
         <li>约 {{ coll?.minutes }} 分钟</li>
         <li v-if="coll?.duration">{{ fmtDuration(coll.duration) }}</li>
         <li>
@@ -228,15 +258,15 @@ useHead({
         <!-- 视频 / 音频：解锁后才给源 -->
         <div v-if="current.type !== 'article'" class="pd-media">
           <video
-            v-if="current.type === 'video' && (post?.mediaUrl || paidFull?.mediaUrl)"
-            :src="post?.mediaUrl || paidFull?.mediaUrl"
+            v-if="current.type === 'video' && (post?.media_url || paidFull?.media_url)"
+            :src="post?.media_url || paidFull?.media_url"
             controls
             preload="metadata"
             class="pd-media__el"
           ></video>
           <audio
-            v-else-if="current.type === 'audio' && (post?.mediaUrl || paidFull?.mediaUrl)"
-            :src="post?.mediaUrl || paidFull?.mediaUrl"
+            v-else-if="current.type === 'audio' && (post?.media_url || paidFull?.media_url)"
+            :src="post?.media_url || paidFull?.media_url"
             controls
             preload="metadata"
             class="pd-media__el pd-media__el--audio"
@@ -246,7 +276,7 @@ useHead({
           <div v-else class="pd-lock">
             <p class="pd-lock__icon">▷</p>
             <p class="pd-lock__text">
-              {{ post?.previewSeconds ? `可试看前 ${fmtDuration(post.previewSeconds)}` : '解锁后播放' }}
+              {{ post?.preview_seconds ? `可试看前 ${fmtDuration(post.preview_seconds)}` : '解锁后播放' }}
             </p>
           </div>
         </div>
@@ -271,9 +301,9 @@ useHead({
                   <span>整部专题</span>
                   <strong>{{ yuan(post.paywall.collection.price) }}</strong>
                 </li>
-                <li v-if="post.paywall.postPrice" class="pd-wall__opt">
+                <li v-if="post.paywall.post_price" class="pd-wall__opt">
                   <span>只看这一篇</span>
-                  <strong>{{ yuan(post.paywall.postPrice) }}</strong>
+                  <strong>{{ yuan(post.paywall.post_price) }}</strong>
                 </li>
               </ul>
 

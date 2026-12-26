@@ -7,7 +7,7 @@ import { cfgString } from '../../utils/config'
  * 未配置事件密钥直接 503，绝不无验签履约。非 200 时投递方退避重试。
  */
 export default defineEventHandler(async (event) => {
-  if (!cfgString('payment.event_secret').trim())
+  if (!cfgString('payment_event_secret').trim())
     throw createError({ statusCode: 503, message: '支付事件密钥未配置，拒绝履约' })
   const raw = (await readRawBody(event, 'utf8')) ?? ''
   const headers = event.node.req.headers

@@ -13,7 +13,7 @@ export default defineEventHandler((event) => {
   // 这里已知合集本身，直接按「自身付费 / 售价>0 / 合集付费」就地判定（series 不参与付费）。
   const toc = (collectionToc(c.id) as any[]).map((p) => ({
     ...p,
-    effectiveAccess:
+    effective_access:
       p.access === 'paid' || (p.price ?? 0) > 0 || c.access === 'paid' ? 'paid' : 'free',
   }))
   const chars = toc.reduce((n, p) => n + (p.chars || 0), 0)
@@ -22,7 +22,7 @@ export default defineEventHandler((event) => {
   const publishedSeriesIds = new Set(seriesRows.map((x) => x.id))
   const series = seriesRows.map((x) => {
     const posts = toc.filter((post) => post.series_id === x.id)
-    return { ...x, posts, postCount: posts.length }
+    return { ...x, posts, post_count: posts.length }
   })
   // 无系列、或所属系列未发布的章进 ungrouped，不丢章
   const ungrouped = toc.filter((post) => !post.series_id || !publishedSeriesIds.has(post.series_id))
@@ -31,7 +31,7 @@ export default defineEventHandler((event) => {
     posts: toc,
     series,
     ungrouped,
-    postCount: toc.length,
+    post_count: toc.length,
     minutes: Math.max(1, Math.round(chars / 500)),
     duration,
   }

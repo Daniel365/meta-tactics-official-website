@@ -249,10 +249,14 @@ function openSoon(m: SiteModule) {
 
 const moduleNo = (i: number) => String(i + 1).padStart(2, '0')
 
-useHead({
+const seoOrigin = siteOrigin()
+useSeo(() => ({
   title: '元弈官网',
-  meta: [{ name: 'description', content: profile.value?.tagline?.replace(/\n/g, '') ?? '' }],
-})
+  description: profile.value?.tagline?.replace(/\n/g, '') ?? '',
+  canonical_path: '/',
+  image: (profile.value as any)?.avatar || '',
+  json_ld: [organizationJsonLd(seoOrigin)],
+}))
 </script>
 
 <template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BookOpen, Bot, CalendarClock, CreditCard, ExternalLink, IdCard, Layers, LayoutGrid, LogOut, Menu, Puzzle, Radar, Settings2, X } from 'lucide-vue-next'
+import { BookOpen, Bot, CalendarClock, CreditCard, ExternalLink, Globe, IdCard, Layers, LayoutGrid, LogOut, Menu, Puzzle, Radar, Settings2, UserCog, Users, X } from 'lucide-vue-next'
 import { Toaster } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 
@@ -39,9 +39,16 @@ const navGroups = [
     { to: '/admin/modules', label: '首页入口', hint: 'CRUD', icon: LayoutGrid },
     { to: '/admin/wiki', label: '知识库', hint: '专题 / 章节', icon: BookOpen },
     { to: '/admin/series', label: '系列管理', hint: '合集 / 系列', icon: Layers },
+    { to: '/admin/posts', label: '文章管理', hint: '文章 / 搜索分享', icon: BookOpen },
     { to: '/admin/trends', label: '内容来源', hint: 'AIHOT · 雷达', icon: Radar },
   ] },
+  { label: '站长', items: [
+    { to: '/admin/webmaster', label: '站长工作台', hint: 'SEO · 收录', icon: Globe },
+    { to: '/admin/webmaster/visitors', label: '访客与画像', hint: '停留 · 兴趣', icon: Users },
+    { to: '/admin/webmaster/geo', label: 'GEO 监测', hint: 'AI 引用', icon: Bot },
+  ] },
   { label: '运营', items: [
+    { to: '/admin/users', label: '用户管理', hint: '注册用户', icon: UserCog },
     { to: '/admin/entitlements', label: '权益与订单', hint: '订单 / 退款', icon: CreditCard },
     { to: '/admin/payment', label: '支付配置', hint: '渠道 / JSON', icon: CreditCard },
   ] },
@@ -54,7 +61,13 @@ const navGroups = [
 ]
 const nav = navGroups.flatMap((g) => g.items)
 
-const isActive = (to: string) => route.path === to || route.path.startsWith(`${to}/`)
+/* 父子路由只亮最长匹配一项：/admin/webmaster/visitors 不能同时亮站长工作台 */
+const activeNav = computed(() =>
+  nav
+    .filter((item) => route.path === item.to || route.path.startsWith(`${item.to}/`))
+    .sort((a, b) => b.to.length - a.to.length)[0],
+)
+const isActive = (to: string) => activeNav.value?.to === to
 
 /* 后台自己的主题：只影响 /admin，存 cookie 让 SSR 首屏就不闪。首页主题由访客在首页自己切。 */
 const admThemeCookie = useCookie<'dark' | 'light'>('adm_theme', { default: () => 'dark', sameSite: 'lax' })
@@ -152,7 +165,7 @@ async function logout() {
           <span class="adm-topbar__rt">{{ rt.status.value === 'connected' ? '实时' : rt.statusLabel.value }}</span>
           <span>CONTROL ROOM</span>
           <span class="adm-topbar__sep">/</span>
-          <strong>{{ nav.find((n) => isActive(n.to))?.label ?? '后台' }}</strong>
+          <strong>{{ activeNav?.label ?? '后台' }}</strong>
         </div>
         <!-- 后台自己的明暗：和首页同一枚太极开关，点哪边亮哪边 -->
         <ThemeTaiji class="adm-topbar__theme" :theme="admTheme" @update:theme="setAdmTheme" />

@@ -19,9 +19,9 @@ if (postErr.value || !post.value?.title) {
 }
 const meta = computed(() => normalizeTechPost(post.value))
 /* 免费篇永远不进付费墙（哪怕正文暂时为空）；付费篇认服务端 unlocked 或已下发的正文/媒体源 */
-const unlocked = computed(() => meta.value.effectiveAccess !== 'paid'
+const unlocked = computed(() => meta.value.effective_access !== 'paid'
   || post.value?.unlocked === true
-  || !!(post.value?.body || post.value?.mediaUrl || post.value?.media_url))
+  || !!(post.value?.body || post.value?.media_url || post.value?.media_url))
 
 const bodyHtml = ref('')
 const previewHtml = ref('')
@@ -54,12 +54,26 @@ const flowIdx = computed(() => flow.value.findIndex((p) => p.slug === slug || St
 const prev = computed(() => (flowIdx.value > 0 ? flow.value[flowIdx.value - 1] : null))
 const next = computed(() => (flowIdx.value >= 0 && flowIdx.value < flow.value.length - 1 ? flow.value[flowIdx.value + 1] : null))
 
-const mediaUrl = computed(() => post.value?.mediaUrl ?? post.value?.media_url ?? '')
+const media_url = computed(() => post.value?.media_url ?? post.value?.media_url ?? '')
 const { theme, setTheme } = useSiteTheme()
 
-useHead({
-  title: () => post.value?.title ?? '技术分享',
-  meta: [{ name: 'description', content: () => meta.value.summary || '' }],
+const seoOrigin = siteOrigin()
+useSeo(() => {
+  const p: any = post.value ?? {}
+  const title = p.seo_title || p.title || '技术分享'
+  const description = p.seo_description || meta.value.summary || ''
+  const canonical_path = p.canonical_path || `/tech/${slug}`
+  return {
+    title, description, canonical_path, type: 'article' as const,
+    image: p.social_image || p.cover || '',
+    noindex: p.indexable === false || p.indexable === 0,
+    json_ld: [articleJsonLd({
+      origin: seoOrigin, canonical_path, title, description,
+      image: p.social_image || p.cover || '',
+      published_at: p.published_at ?? null, updated_at: p.updated_at ?? null,
+      is_accessible_for_free: meta.value.effective_access !== 'paid',
+    })],
+  }
 })
 </script>
 
@@ -76,13 +90,13 @@ useHead({
         <ThemeTaiji :theme="theme" @update:theme="setTheme" />
       </div>
 
-      <p class="pd-kicker">技术分享<template v-if="meta.categoryName"> · {{ meta.categoryName }}</template></p>
+      <p class="pd-kicker">技术分享<template v-if="meta.category_name"> · {{ meta.category_name }}</template></p>
       <h1 class="pd-title">{{ post?.title }}</h1>
       <p v-if="meta.summary" class="pd-sub">{{ meta.summary }}</p>
       <ul class="pd-meta">
         <li v-if="meta.dateLabel">{{ meta.dateLabel }}</li>
         <li v-if="meta.minutes">约 {{ meta.minutes }} 分钟</li>
-        <li v-if="meta.effectiveAccess === 'paid'">
+        <li v-if="meta.effective_access === 'paid'">
           <span class="pd-tag is-paid">付费</span>
         </li>
       </ul>
@@ -90,9 +104,9 @@ useHead({
 
     <div class="pd-grid" style="grid-template-columns: minmax(0, 1fr)">
       <article class="pd-read">
-        <div v-if="meta.type !== 'article' && mediaUrl && unlocked" class="pd-media">
-          <video v-if="meta.type === 'video'" :src="mediaUrl" controls preload="metadata" class="pd-media__el"></video>
-          <audio v-else :src="mediaUrl" controls preload="metadata" class="pd-media__el pd-media__el--audio"></audio>
+        <div v-if="meta.type !== 'article' && media_url && unlocked" class="pd-media">
+          <video v-if="meta.type === 'video'" :src="media_url" controls preload="metadata" class="pd-media__el"></video>
+          <audio v-else :src="media_url" controls preload="metadata" class="pd-media__el pd-media__el--audio"></audio>
         </div>
 
         <template v-if="unlocked">

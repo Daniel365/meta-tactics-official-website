@@ -8,7 +8,7 @@
 type Collection = {
   id: number; slug: string; title: string; subtitle: string; cover: string
   kind: string; board: string; access: string; price: number; sort: number
-  status: string; postCount: number
+  status: string; post_count: number
 }
 const { data: raw, pending } = await useFetch<Collection[]>('/api/collections', {
   key: 'paid-collections',
@@ -24,7 +24,7 @@ const paid = computed(() =>
 const free = computed(() =>
   (raw.value ?? []).filter((c) => c.access !== 'paid' && c.status === 'published'),
 )
-const totalPosts = computed(() => paid.value.reduce((n, c) => n + (c.postCount || 0), 0))
+const totalPosts = computed(() => paid.value.reduce((n, c) => n + (c.post_count || 0), 0))
 const anyChannelLive = computed(() =>
   (channels.value?.channels ?? []).some((c: any) => c.available),
 )
@@ -32,9 +32,10 @@ function yuan(cents: number) {
   return `¥${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
 }
 const { theme, setTheme } = useSiteTheme()
-useHead({
+useSeo({
   title: '知识付费',
-  meta: [{ name: 'description', content: '付费专题可试看开头，解锁后读全文。' }], 
+  description: '付费专题可试看开头，解锁后读全文。',
+  canonical_path: '/paid',
 })
 </script>
 
@@ -77,7 +78,7 @@ useHead({
           <NuxtLink :to="`/paid/${c.slug}`" class="paid-card__link">
             <p class="paid-card__meta">
               <span class="pd-badge pd-badge--paid">付费 {{ yuan(c.price) }}</span>
-              <span>{{ c.postCount }} 篇</span>
+              <span>{{ c.post_count }} 篇</span>
               <span>可试看</span>
             </p>
             <h2 class="paid-card__title">{{ c.title }}</h2>
@@ -94,7 +95,7 @@ useHead({
             <NuxtLink :to="`/paid/${c.slug}`" class="paid-card__link">
               <p class="paid-card__meta">
                 <span class="pd-badge">免费</span>
-                <span>{{ c.postCount }} 篇</span>
+                <span>{{ c.post_count }} 篇</span>
               </p>
               <h2 class="paid-card__title">{{ c.title }}</h2>
               <p v-if="c.subtitle" class="paid-card__summary">{{ c.subtitle }}</p>

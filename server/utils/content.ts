@@ -132,6 +132,20 @@ CREATE INDEX IF NOT EXISTS idx_publications_post ON publications(post_id);
     db.exec('ALTER TABLE posts ADD COLUMN series_id INTEGER REFERENCES series(id) ON DELETE SET NULL')
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_posts_series ON posts(series_id, sort)')
+  // O2 SEO 增量列（幂等）
+  for (const table of ['posts', 'collections']) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+    const add = (col: string, ddl: string) => { if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`) }
+    add('seo_title', "seo_title TEXT NOT NULL DEFAULT ''")
+    add('seo_description', "seo_description TEXT NOT NULL DEFAULT ''")
+    add('social_image', "social_image TEXT NOT NULL DEFAULT ''")
+    add('canonical_path', "canonical_path TEXT NOT NULL DEFAULT ''")
+    add('author_id', 'author_id INTEGER')
+    add('published_at', 'published_at TEXT')
+    add('indexable', 'indexable INTEGER NOT NULL DEFAULT 1')
+  }
+  const collCols = db.prepare('PRAGMA table_info(collections)').all() as { name: string }[]
+  if (!collCols.some((c) => c.name === 'summary')) db.exec("ALTER TABLE collections ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
   backfillSeries(db)
   seedTechPosts(db)
 }
@@ -239,17 +253,24 @@ export type CollectionRow = {
   price: number
   sort: number
   status: string
+  summary: string
+  seo_title: string
+  seo_description: string
+  social_image: string
+  canonical_path: string
+  indexable: number
 }
 
-const COLLECTION_SELECT = `c.id, c.slug, c.title, c.subtitle, c.cover, c.kind, c.board, c.access, c.price, c.sort, c.status`
+const COLLECTION_SELECT = `c.id, c.slug, c.title, c.subtitle, c.cover, c.kind, c.board, c.access, c.price, c.sort, c.status,
+  c.summary, c.seo_title, c.seo_description, c.social_image, c.canonical_path, c.indexable` 
 
 export function listCollections(board?: Board, db: DatabaseSync = useDb()) {
   const sql = board
     ? `SELECT ${COLLECTION_SELECT},
-              (SELECT COUNT(*) FROM posts p WHERE p.collection_id = c.id AND p.status = 'published') AS postCount
+              (SELECT COUNT(*) FROM posts p WHERE p.collection_id = c.id AND p.status = 'published') AS post_count
        FROM collections c WHERE c.board = ? AND c.status = 'published' ORDER BY c.sort, c.id`
     : `SELECT ${COLLECTION_SELECT},
-              (SELECT COUNT(*) FROM posts p WHERE p.collection_id = c.id) AS postCount
+              (SELECT COUNT(*) FROM posts p WHERE p.collection_id = c.id) AS post_count
        FROM collections c ORDER BY c.sort, c.id`
   return board ? db.prepare(sql).all(board) : db.prepare(sql).all()
 }
@@ -258,7 +279,7 @@ export function listAllCollections(db: DatabaseSync = useDb()) {
   return db
     .prepare(
       `SELECT ${COLLECTION_SELECT},
-              (SELECT COUNT(*) FROM posts p WHERE p.collection_id = c.id) AS postCount
+              (SELECT COUNT(*) FROM posts p WHERE p.collection_id = c.id) AS post_count
        FROM collections c ORDER BY c.sort, c.id`,
     )
     .all()
@@ -278,7 +299,7 @@ export function collectionToc(collectionId: number, db: DatabaseSync = useDb()) 
     .prepare(
       `SELECT p.id, p.slug, p.title, p.summary, p.type, p.access, p.price, p.chapter_no, p.duration,
               p.preview_seconds, p.sort, p.status, p.series_id,
-              (SELECT slug FROM series s WHERE s.id = p.series_id) AS seriesSlug,
+              (SELECT slug FROM series s WHERE s.id = p.series_id) AS series_slug,
               CASE WHEN p.type = 'article' THEN length(p.body) ELSE 0 END AS chars
        FROM posts p
        LEFT JOIN series s ON s.id = p.series_id
@@ -323,9 +344,9 @@ export function listSeries(
   return db
     .prepare(
       `SELECT ${SERIES_SELECT},
-              (SELECT slug FROM collections c WHERE c.id = s.collection_id) AS collectionSlug,
-              (SELECT title FROM collections c WHERE c.id = s.collection_id) AS collectionTitle,
-              (SELECT COUNT(*) FROM posts p WHERE p.series_id = s.id ${postFilter}) AS postCount
+              (SELECT slug FROM collections c WHERE c.id = s.collection_id) AS collection_slug,
+              (SELECT title FROM collections c WHERE c.id = s.collection_id) AS collection_title,
+              (SELECT COUNT(*) FROM posts p WHERE p.series_id = s.id ${postFilter}) AS post_count
        FROM series s ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
        ORDER BY s.collection_id, s.sort, s.id`,
     )
@@ -399,11 +420,18 @@ export type PostRow = {
   chapter_no: number
   created_at: string
   updated_at: string
+  seo_title: string
+  seo_description: string
+  social_image: string
+  canonical_path: string
+  indexable: number
+  published_at: string | null
 }
 
 const POST_COLS = `p.id, p.slug, p.title, p.summary, p.board, p.category_id, p.collection_id, p.series_id,
   p.type, p.access, p.price, p.preview, p.cover, p.duration, p.preview_seconds,
-  p.status, p.sort, p.chapter_no, p.created_at, p.updated_at`
+  p.status, p.sort, p.chapter_no, p.created_at, p.updated_at,
+  p.seo_title, p.seo_description, p.social_image, p.canonical_path, p.indexable, p.published_at`
 
 const POST_COLS_FULL = `${POST_COLS}, p.body, p.media_url`
 
@@ -452,11 +480,11 @@ export function listPosts(
   }
   const sql = `SELECT ${POST_COLS},
       CASE WHEN p.type = 'article' THEN length(p.body) ELSE 0 END AS chars,
-      (SELECT title FROM collections c WHERE c.id = p.collection_id) AS collectionTitle,
-      (SELECT slug FROM collections c WHERE c.id = p.collection_id) AS collectionSlug,
-      (SELECT title FROM series s WHERE s.id = p.series_id) AS seriesTitle,
-      (SELECT slug FROM series s WHERE s.id = p.series_id) AS seriesSlug,
-      (SELECT name FROM categories ct WHERE ct.id = p.category_id) AS categoryName
+      (SELECT title FROM collections c WHERE c.id = p.collection_id) AS collection_title,
+      (SELECT slug FROM collections c WHERE c.id = p.collection_id) AS collection_slug,
+      (SELECT title FROM series s WHERE s.id = p.series_id) AS series_title,
+      (SELECT slug FROM series s WHERE s.id = p.series_id) AS series_slug,
+      (SELECT name FROM categories ct WHERE ct.id = p.category_id) AS category_name
     FROM posts p ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY ${opts.series || opts.seriesId ? 'p.chapter_no, p.sort, p.id' : 'p.sort, p.id'}`
   return db.prepare(sql).all(...args)
@@ -522,10 +550,10 @@ export function hasEntitlement(
 }
 
 export function listEntitlements(userKey?: string, db: DatabaseSync = useDb()) {
-  const sql = `SELECT e.id, e.user_key AS userKey, e.post_id AS postId, e.collection_id AS collectionId,
-      e.granted_at AS grantedAt, e.expires_at AS expiresAt,
-      (SELECT title FROM posts p WHERE p.id = e.post_id) AS postTitle,
-      (SELECT title FROM collections c WHERE c.id = e.collection_id) AS collectionTitle
+  const sql = `SELECT e.id, e.user_key, e.post_id, e.collection_id,
+      e.granted_at, e.expires_at,
+      (SELECT title FROM posts p WHERE p.id = e.post_id) AS post_title,
+      (SELECT title FROM collections c WHERE c.id = e.collection_id) AS collection_title
     FROM entitlements e ${userKey ? 'WHERE e.user_key = ?' : ''} ORDER BY e.granted_at DESC`
   return userKey ? db.prepare(sql).all(userKey) : db.prepare(sql).all()
 }
@@ -535,7 +563,7 @@ export function listEntitlements(userKey?: string, db: DatabaseSync = useDb()) {
 export function listPublications(postId: number, db: DatabaseSync = useDb()) {
   return db
     .prepare(
-      `SELECT id, channel, status, remote_url AS remoteUrl, error, published_at AS publishedAt, updated_at AS updatedAt
+      `SELECT id, channel, status, remote_url, error, published_at, updated_at
        FROM publications WHERE post_id = ? ORDER BY channel`,
     )
     .all(postId)

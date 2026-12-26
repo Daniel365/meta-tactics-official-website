@@ -48,7 +48,10 @@ export const CONFIG_GROUPS: { id: string; label: string; description: string }[]
   { id: 'scheduler', label: '定时调度', description: '调度器开关与心跳间隔（各任务自己的 cron 在定时任务页维护）' },
   { id: 'auth', label: '登录与会话', description: '管理员会话有效期、Cookie 安全策略与应急口令通道开关' },
   { id: 'mail', label: '邮件（密码找回）', description: 'SMTP 发信配置。管理员忘记密码时，用这里把一次性重置链接发到管理员邮箱' },
-  { id: 'payment', label: '支付（统一契约）', description: '官网独立商户主体：渠道开关默认关，未配置不假下单；个人收款码 + 手工开通保留。微信/支付宝商户参数已迁入 payment_channel_configs 专用表（支付配置页维护、整段加密），此处渠道项现值以表为准回显、保存自动写表，旧键仅双读回落一版；通用项仍在此维护' },
+  { id: 'site', label: '站点与 SEO', description: '正式域名、品牌/作者实体、AI 爬虫与站长验证（域名未定前不提交站长平台）' },
+  { id: 'identity', label: '用户与访客', description: '注册开关、访客/用户会话、验证码有效期' },
+  { id: 'analytics', label: '访客分析', description: '第一方访客事件、明细保留与拒绝分析口径' },
+  { id: 'payment', label: '支付（统一契约）', description: '官网独立商户主体：真实支付总开关控制新单；用户侧手工支付已删除，后台只保留管理员赠予/补开，未配置不假下单。微信/支付宝商户参数已迁入 payment_channel_configs 专用表（支付配置页维护、整段加密），通用项用 payment_* 规范键在此维护，旧 payment.* 通用键仅双读回落、保存只写规范键' },
 ]
 
 export const CONFIG_DEFS: ConfigDef[] = [
@@ -220,21 +223,86 @@ export const CONFIG_DEFS: ConfigDef[] = [
     description: '重置链接的前缀，例如 https://your-domain.com。留空则用请求本身的来源，本机调试可用。',
     defaultValue: '', env: 'SITE_ORIGIN', allowEmpty: true, maxLength: 300,
   },
-  // ---- 支付（PAY2 统一契约，app_code=official，独立商户主体）----
+  // ---- 支付通用项（规范键 payment_*；旧 payment.* 通用键双读回落，写入只写规范键）----
   {
-    key: 'payment.manual_enabled', group: 'payment', label: '个人收款码 + 手工开通', type: 'boolean',
-    description: '真实渠道开通前的主通道：买家扫个人收款码付款，管理员在「权益与支付」页手工开通。关掉后手工单也不能建。',
+    key: 'site.canonical_origin', group: 'site', label: '正式站点域名', type: 'url',
+    description: 'canonical/sitemap/分享卡的正式域名，如 https://example.com。未定留空，不散播临时域名。',
+    defaultValue: '', allowEmpty: true, maxLength: 300,
+  },
+  {
+    key: 'seo.ai_training_crawlers_allowed', group: 'site', label: '允许 AI 训练爬虫', type: 'boolean',
+    description: '搜索型 AI 爬虫默认放行以便引用；训练型（GPTBot 等）由本开关控制。付费正文永不开放。',
+    defaultValue: false,
+  },
+  {
+    key: 'seo.baidu_site_verification', group: 'site', label: '百度站长验证', type: 'string',
+    description: '百度搜索资源平台验证值，正式域名确定后填。', defaultValue: '', allowEmpty: true, maxLength: 200,
+  },
+  {
+    key: 'seo.google_site_verification', group: 'site', label: 'Google 站长验证', type: 'string',
+    description: 'Google Search Console 验证值，正式域名确定后填。', defaultValue: '', allowEmpty: true, maxLength: 200,
+  },
+  {
+    key: 'seo.bing_site_verification', group: 'site', label: 'Bing 站长验证', type: 'string',
+    description: 'Bing Webmaster Tools 验证值，正式域名确定后填。', defaultValue: '', allowEmpty: true, maxLength: 200,
+  },
+  {
+    key: 'seo.indexnow_key', group: 'site', label: 'IndexNow Key', type: 'secret',
+    description: 'IndexNow 推送密钥，正式域名确定后填，加密落库不回显。', defaultValue: '', allowEmpty: true, maxLength: 200,
+  },
+  {
+    key: 'seo.baidu_push_token', group: 'site', label: '百度收录推送 Token', type: 'secret',
+    description: '百度搜索资源平台普通收录 API 推送 Token，站点验证后获取，加密落库不回显。', defaultValue: '', allowEmpty: true, maxLength: 200,
+  },
+  {
+    key: 'identity.registration_enabled', group: 'identity', label: '开放注册', type: 'boolean',
+    description: '官网用户注册开关；关闭后访客仍可浏览试读。', defaultValue: true,
+  },
+  {
+    key: 'identity.guest_ttl_days', group: 'identity', label: '访客会话天数', type: 'number',
+    description: '临时访客 Cookie 有效期（天）。', defaultValue: 30, min: 1, max: 365, integer: true,
+  },
+  {
+    key: 'identity.user_session_ttl_days', group: 'identity', label: '用户会话天数', type: 'number',
+    description: '注册用户登录会话有效期（天）。', defaultValue: 30, min: 1, max: 365, integer: true,
+  },
+  {
+    key: 'identity.auth_token_ttl_minutes', group: 'identity', label: '验证码/链接有效期（分钟）', type: 'number',
+    description: '邮箱验证码、验证与找回链接有效期。', defaultValue: 30, min: 5, max: 1440, integer: true,
+  },
+  {
+    key: 'analytics.enabled', group: 'analytics', label: '启用访客分析', type: 'boolean',
+    description: '第一方访客事件（访问/兴趣/停留/画像）。拒绝分析或 DNT 的访客不记行为事件。',
     defaultValue: true,
   },
   {
-    key: 'payment.manual_hint', group: 'payment', label: '手工付款提示文案', type: 'string',
-    description: '收银提示里给买家看的一句话（如收款码位置、付款后联系方式）。',
-    defaultValue: '扫个人收款码付款后联系站长，凭购买凭证开通；已有凭证可直接进入。', maxLength: 300,
+    key: 'analytics.retention_days', group: 'analytics', label: '分析明细保留天数', type: 'number',
+    description: '事件明细保留天数，过期后只留日聚合与画像摘要。', defaultValue: 180, min: 7, max: 730, integer: true,
   },
   {
-    key: 'payment.event_secret', group: 'payment', label: '支付事件签名密钥', type: 'secret',
+    key: 'payment_enabled', group: 'payment', label: '启用真实支付', type: 'boolean',
+    description: '真实渠道新建订单的总开关：开启后仍须渠道自身启用、商户参数齐备且结算方式已接通才能下单；关闭只挡真实渠道新单，不影响手工开通、已建订单的事件履约与退款。首次升级时按现有渠道状态自动回填，不改变原有可用性。',
+    defaultValue: false, env: 'PAYMENT_ENABLED',
+  },
+  {
+    key: 'payment_order_timeout_minutes', group: 'payment', label: '订单超时（分钟）', type: 'number',
+    description: '新建订单的支付有效期；支付宝与微信的渠道超时都由此派生。只影响之后新建的订单，已建订单不追溯。',
+    defaultValue: 30, env: 'PAYMENT_ORDER_TIMEOUT_MINUTES', min: 5, max: 1440, integer: true,
+  },
+  {
+    key: 'payment_refund_requires_review', group: 'payment', label: '退款需要审核', type: 'boolean',
+    description: '默认开启：退款申请先待审核，批准后才执行。关闭后发起退款即按审核通过路径执行（手工单回收权益，渠道单进入退款中并等待渠道退款事件）；已待审的申请仍可正常审核。',
+    defaultValue: true, env: 'PAYMENT_REFUND_REQUIRES_REVIEW',
+  },
+  {
+    key: 'payment_event_secret', group: 'payment', label: '支付事件签名密钥', type: 'secret',
     description: '校验支付成功、退款、关单事件的签名密钥，与支付投递端一致。未配置时事件入口拒绝履约。加密落库、脱敏回显。',
     defaultValue: '', env: 'PAYMENT_EVENT_SECRET', allowEmpty: true, maxLength: 500,
+  },
+  {
+    key: 'payment_event_timestamp_tolerance_seconds', group: 'payment', label: '支付事件时间窗（秒）', type: 'number',
+    description: '支付事件签名时间戳允许与服务器时间相差的秒数，超出即拒绝履约。',
+    defaultValue: 300, env: 'PAYMENT_EVENT_TIMESTAMP_TOLERANCE_SECONDS', min: 60, max: 3600, integer: true,
   },
   {
     key: 'payment.wechat.enabled', group: 'payment', label: '微信支付开关', type: 'boolean',
@@ -388,7 +456,7 @@ export const encryptConfigSecret = encryptSecret
 export const decryptConfigSecret = decryptSecret
 export const maskConfigSecret = maskSecret
 export function getConfigDef(key: string): ConfigDef | undefined {
-  return DEF_BY_KEY.get(key)
+  return DEF_BY_KEY.get(canonicalConfigKey(key))
 }
 /** 按注册表校验单个值（支付渠道表写入复用同一套类型/长度/URL 规则） */
 export function validateConfigValue(key: string, raw: unknown): ConfigValue {
@@ -467,9 +535,20 @@ type Resolved = {
  * （入站别名兼容），保存只写 canonical / 渠道表，不再写旧键。
  */
 const LEGACY_CONFIG_KEY_FALLBACK: Record<string, string> = {
+  // 支付通用项规范键 <- 旧 payment.* 通用键（双读：规范 DB > 旧 DB > env > 默认；写入只写规范键）
+  payment_manual_enabled: 'payment.manual_enabled',
+  payment_manual_hint: 'payment.manual_hint',
+  payment_event_secret: 'payment.event_secret',
   'payment.wechat.cert_serial_no': 'payment.wechat.cert_serial',
   'payment.wechat.platform_cert_serial_no': 'payment.wechat.platform_serial',
   'payment.alipay.alipay_public_key': 'payment.alipay.public_key',
+}
+const LEGACY_TO_CANONICAL: Record<string, string> = Object.fromEntries(
+  Object.entries(LEGACY_CONFIG_KEY_FALLBACK).map(([canonical, legacy]) => [legacy, canonical]),
+)
+/** 旧键归一到规范键（未知键原样返回，仍由 defOf 拒绝） */
+export function canonicalConfigKey(key: string): string {
+  return LEGACY_TO_CANONICAL[key] ?? key
 }
 
 function resolveConfig(def: ConfigDef): Resolved {
@@ -478,26 +557,30 @@ function resolveConfig(def: ConfigDef): Resolved {
     .prepare('SELECT key, value, is_secret, updated_by, updated_at FROM config_entries WHERE key = ?')
     .get(key) as ConfigRow | undefined
   const legacyKey = LEGACY_CONFIG_KEY_FALLBACK[def.key]
-  const row = queryRow(def.key) ?? (legacyKey ? queryRow(legacyKey) : undefined)
-  if (row) {
+  // 规范 DB 行优先，其次旧 DB 行；任一行坏掉（解密/解析失败）再试下一来源，最后 env / 默认
+  const rows = [queryRow(def.key), legacyKey ? queryRow(legacyKey) : undefined]
+    .filter((r): r is ConfigRow => !!r)
+  for (const row of rows) {
     if (def.type === 'secret') {
       const plain = decryptSecret(row.value)
-      if (plain === null) return { value: '', source: 'db', row, decryptError: true }
-      return { value: plain, source: 'db', row }
+      if (plain !== null) return { value: plain, source: 'db', row }
+      continue
     }
     try {
       return { value: parseValue(def, JSON.parse(row.value)), source: 'db', row }
     } catch {
-      // DB 里被手工改坏：不让坏值进业务，继续走 env / 默认值，并在后台明示
+      // DB 里被手工改坏：不让坏值进业务，继续试旧键 / env / 默认值
     }
   }
+  if (rows.length && def.type === 'secret')
+    return { value: '', source: 'db', row: rows[0], decrypt_error: true }
   if (def.env) {
     const raw = process.env[def.env]
     if (raw !== undefined && raw !== '') {
       try {
         return { value: parseValue(def, raw), source: 'env' }
       } catch (e: any) {
-        return { value: def.defaultValue, source: 'default', envError: String(e?.message ?? e) }
+        return { value: def.defaultValue, source: 'default', env_error: String(e?.message ?? e) }
       }
     }
   }
@@ -505,9 +588,14 @@ function resolveConfig(def: ConfigDef): Resolved {
 }
 
 function defOf(key: string): ConfigDef {
-  const def = DEF_BY_KEY.get(key)
+  const def = DEF_BY_KEY.get(canonicalConfigKey(key))
   if (!def) throw createError({ statusCode: 400, message: `未知配置项：${key}` })
   return def
+}
+
+/** 配置现值来源（db 含旧键回落行 / env / default），供首次回填判断是否已有显式配置 */
+export function configSource(key: string): ConfigSource {
+  return resolveConfig(defOf(key)).source
 }
 
 /** 业务代码读配置的唯一入口：DB > env 回落 > 默认值，每次现查，改完热生效。 */
@@ -536,7 +624,7 @@ function bootstrapItems() {
   const tokenEnv = process.env.ADMIN_TOKEN ? 'ADMIN_TOKEN' : process.env.NUXT_ADMIN_TOKEN ? 'NUXT_ADMIN_TOKEN' : null
   const item = (
     key: string, label: string, description: string, value: string, configured: boolean,
-  ) => ({ key, label, description, value, configured, source: 'bootstrap-env' as const, restartRequired: true })
+  ) => ({ key, label, description, value, configured, source: 'bootstrap-env' as const, restart_required: true })
   return [
     item('bootstrap.port', '端口', 'devServer 固定 3200（见 nuxt.config.ts / PORTS.md）；生产可用 NITRO_PORT / PORT 覆盖。改动需重启。',
       process.env.NITRO_PORT || process.env.PORT || '3200（默认）', Boolean(process.env.NITRO_PORT || process.env.PORT)),
@@ -572,19 +660,19 @@ export function listConfig() {
         min: def.min ?? null,
         max: def.max ?? null,
         placeholder: def.placeholder ?? null,
-        envName: def.env ?? null,
-        defaultValue: secret ? '' : def.defaultValue,
+        env_name: def.env ?? null,
+        default_value: secret ? '' : def.defaultValue,
         // 敏感项永不回显明文：只给脱敏值 + 是否已配置
         value: secret ? maskSecret(String(r.value)) : r.value,
         configured: secret ? String(r.value) !== '' || r.source === 'db' : r.source !== 'default',
-        hasDbValue: r.source === 'db',
+        has_db_value: r.source === 'db',
         source: r.source,
-        sourceLabel: r.source === 'db' ? '后台配置（DB）' : r.source === 'env' ? `env 回落（${def.env}）` : '默认值',
-        envError: r.envError ?? null,
-        decryptError: r.decryptError === true,
-        restartRequired: false,
-        updatedAt: r.row?.updated_at ?? null,
-        updatedBy: r.row?.updated_by ?? null,
+        source_label: r.source === 'db' ? '后台配置（DB）' : r.source === 'env' ? `env 回落（${def.env}）` : '默认值',
+        env_error: r.envError ?? null,
+        decrypt_error: r.decryptError === true,
+        restart_required: false,
+        updated_at: r.row?.updated_at ?? null,
+        updated_by: r.row?.updated_by ?? null,
       }
     }),
   }))
@@ -603,7 +691,14 @@ export function listConfig() {
  */
 export function updateConfig(values: Record<string, unknown>, actor: string): { changed: string[] } {
   ensureConfigTables()
-  const entries = Object.entries(values ?? {})
+  // 旧键写入归一到规范键（只落规范键）；规范键与旧键同现时规范键优先
+  const normalized = new Map<string, unknown>()
+  for (const [key, raw] of Object.entries(values ?? {})) {
+    const canonical = canonicalConfigKey(key)
+    if (key !== canonical && normalized.has(canonical)) continue
+    normalized.set(canonical, raw)
+  }
+  const entries = [...normalized.entries()]
   if (!entries.length) throw createError({ statusCode: 400, message: '没有要保存的配置' })
   type Plan = { def: ConfigDef; kind: 'set' | 'reset' | 'keep'; value?: ConfigValue }
   const plans: Plan[] = []
@@ -646,13 +741,15 @@ export function updateConfig(values: Record<string, unknown>, actor: string): { 
       if (plan.kind === 'reset') {
         if (before.source !== 'db') continue
         del.run(plan.def.key)
+        const legacyKey = LEGACY_CONFIG_KEY_FALLBACK[plan.def.key]
+        if (legacyKey) del.run(legacyKey)
         const after = resolveConfig(plan.def)
         audit.run(plan.def.key, 'reset', displayValue(plan.def, before.value), displayValue(plan.def, after.value), actor)
         changed.push(plan.def.key)
         continue
       }
       const next = plan.value!
-      if (before.source === 'db' && before.value === next) continue
+      if (before.source === 'db' && before.row?.key === plan.def.key && before.value === next) continue
       const stored = plan.def.type === 'secret' ? encryptSecret(String(next)) : JSON.stringify(next)
       upsert.run(plan.def.key, stored, plan.def.type === 'secret' ? 1 : 0, actor)
       audit.run(plan.def.key, 'update', displayValue(plan.def, before.value), displayValue(plan.def, next), actor)

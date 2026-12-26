@@ -12,7 +12,7 @@ const slug = route.params.slug as string
 const chapterId = computed(() => Number(route.params.id))
 
 type IndexChapter = { id: number; position: number; title: string; chars: number; minutes: number }
-type IndexBook = { id: number; slug: string; title: string; subtitle: string; chapterCount: number; minutes: number; chapters: IndexChapter[] }
+type IndexBook = { id: number; slug: string; title: string; subtitle: string; chapter_count: number; minutes: number; chapters: IndexChapter[] }
 
 const { data: books } = await useFetch<IndexBook[]>('/api/wiki/tree', { key: 'wiki-index', default: () => [] })
 const book = computed(() => books.value.find((b) => b.slug === slug) ?? null)
@@ -38,7 +38,7 @@ const currentSeriesTitle = computed(() =>
 
 type ChapterFull = { id: number; position: number; title: string; md: string; html: string; outline: { level: number; text: string; id: string }[] }
 const { data: payload, pending, error } = await useFetch<{
-  book: { id: number; slug: string; title: string; subtitle: string; sourceUrl: string }
+  book: { id: number; slug: string; title: string; subtitle: string; source_url: string }
   chapter: ChapterFull
   prev: { id: number; title: string } | null
   next: { id: number; title: string } | null
@@ -62,12 +62,12 @@ const next = computed(() => grouped.value.hasSeries && flatIdx.value >= 0
       ? { id: Number(grouped.value.flat[flatIdx.value + 1]!.id), title: grouped.value.flat[flatIdx.value + 1]!.title }
       : null)
   : (payload.value?.next ?? null))
-function seriesTitleOfId(id?: number | null) {
+function series_titleOfId(id?: number | null) {
   if (!id) return null
   return grouped.value.groups.find((g) => g.chapters.some((c) => String(c.id) === String(id)))?.title ?? null
 }
-const prevSeriesTitle = computed(() => seriesTitleOfId(prev.value?.id))
-const nextSeriesTitle = computed(() => seriesTitleOfId(next.value?.id))
+const prevSeriesTitle = computed(() => series_titleOfId(prev.value?.id))
+const nextSeriesTitle = computed(() => series_titleOfId(next.value?.id))
 const outline = computed(() => payload.value?.chapter.outline ?? [])
 
 function go(id?: number | null) {
@@ -142,10 +142,11 @@ const { effectsOn, toggleEffects } = useReadingEffects()
 
 const qrOpen = ref(false)
 
-useHead({
-  title: computed(() => (payload.value ? `${payload.value.chapter.title} · ${payload.value.book.title}` : '知识库')),
-  meta: [{ name: 'description', content: computed(() => payload.value?.book.subtitle || '') }],
-})
+useSeo(() => ({
+  title: payload.value ? `${payload.value.chapter.title} · ${payload.value.book.title}` : '知识库',
+  description: payload.value?.book.subtitle || '',
+  canonical_path: `/wiki/${slug}`,
+}))
 </script>
 
 <template>
@@ -178,7 +179,7 @@ useHead({
       <aside class="rd-tree" aria-label="专题目录">
         <p class="rd-tree__kicker">CONTENTS</p>
         <p class="rd-tree__title">{{ book?.title }}</p>
-        <p class="rd-tree__meta">{{ book?.chapterCount }} 章 · 约 {{ book?.minutes }} 分钟</p>
+        <p class="rd-tree__meta">{{ book?.chapter_count }} 章 · 约 {{ book?.minutes }} 分钟</p>
         <nav>
           <SeriesToc
             :groups="grouped.groups"

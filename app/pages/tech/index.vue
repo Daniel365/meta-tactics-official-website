@@ -31,9 +31,9 @@ const { data: rawCategories } = await useFetch<any>('/api/categories', {
 const allPosts = computed(() => normalizePostList(rawPosts.value).map(normalizeTechPost))
 const posts = computed(() => {
   if (!category.value) return allPosts.value
-  const tagged = allPosts.value.filter((p) => p.categorySlug || p.categoryName)
+  const tagged = allPosts.value.filter((p) => p.categorySlug || p.category_name)
   if (!tagged.length) return allPosts.value // 篇目没带分类信息时信任服务端过滤结果
-  return allPosts.value.filter((p) => p.categorySlug === category.value || p.categoryName === category.value)
+  return allPosts.value.filter((p) => p.categorySlug === category.value || p.category_name === category.value)
 })
 
 /* 分类 chips：接口分类优先，只保留 tech 流水里实际出现过的；接口没有就从篇目里推导 */
@@ -41,7 +41,7 @@ const categories = computed(() => {
   const fromApi = normalizeCategories(rawCategories.value)
   const seen = new Map<string, string>()
   for (const p of normalizePostList(rawAll.value).map(normalizeTechPost)) {
-    if (p.categorySlug) seen.set(p.categorySlug, p.categoryName ?? p.categorySlug)
+    if (p.categorySlug) seen.set(p.categorySlug, p.category_name ?? p.categorySlug)
   }
   if (fromApi.length && seen.size) {
     const hit = fromApi.filter((c) => seen.has(c.slug) || [...seen.values()].includes(c.name))
@@ -56,9 +56,10 @@ function setCategory(slug: string) {
 }
 
 const { theme, setTheme } = useSiteTheme()
-useHead({
+useSeo({
   title: '技术分享',
-  meta: [{ name: 'description', content: '最近在搞什么：踩坑记录、工具折腾与工程取舍，单篇流水更新。' }],
+  description: '最近在搞什么：踩坑记录、工具折腾与工程取舍，单篇流水更新。',
+  canonical_path: '/tech',
 })
 </script>
 
@@ -112,9 +113,9 @@ useHead({
         <li v-for="p in posts" :key="p.id" class="tech-card">
           <NuxtLink :to="p.href" class="tech-card__link">
             <p class="tech-card__meta">
-              <span v-if="p.categoryName" class="tech-card__cat">{{ p.categoryName }}</span>
+              <span v-if="p.category_name" class="tech-card__cat">{{ p.category_name }}</span>
               <span v-if="p.type !== 'article'" class="pd-badge">{{ p.type === 'video' ? '视频' : '音频' }}</span>
-              <span v-if="p.effectiveAccess === 'paid'" class="pd-badge pd-badge--paid">付费</span>
+              <span v-if="p.effective_access === 'paid'" class="pd-badge pd-badge--paid">付费</span>
               <span v-if="p.dateLabel">{{ p.dateLabel }}</span>
               <span v-if="p.minutes">约 {{ p.minutes }} 分钟</span>
             </p>

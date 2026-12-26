@@ -49,7 +49,7 @@ type Plugin = {
   actions: PluginAction[]
   source: 'builtin' | 'github'
   sha256: string
-  sourceUrl: string | null
+  source_url: string | null
   repo: string | null
   ref: string | null
   path: string | null
@@ -71,12 +71,12 @@ type Proposal = {
   detail: any
   status: 'pending' | 'confirmed' | 'rejected'
   executionNote: string
-  createdAt: string
+  created_at: string
   createdBy: string
   decidedAt: string | null
   decidedBy: string | null
 }
-type Audit = { id: number; pluginId: string; actor: string; event: string; detail: any; createdAt: string }
+type Audit = { id: number; pluginId: string; actor: string; event: string; detail: any; created_at: string }
 type Snapshot = {
   checkedAt: string
   policy: Record<string, any> | null
@@ -391,7 +391,7 @@ useHead({ title: '后台 · 插件' })
                 <div><dt>权限</dt><dd>{{ p.permissions.join('、') || '无' }}</dd></div>
                 <div><dt>扩展点</dt><dd>{{ p.slots.map((s) => SLOT_LABEL[s] ?? s).join('、') }}</dd></div>
                 <div><dt>manifest 哈希</dt><dd><code>{{ p.sha256.slice(0, 16) }}…</code></dd></div>
-                <div v-if="p.sourceUrl"><dt>来源</dt><dd class="plg-break">{{ p.repo }}@{{ p.ref }} · {{ p.path }}</dd></div>
+                <div v-if="p.source_url"><dt>来源</dt><dd class="plg-break">{{ p.repo }}@{{ p.ref }} · {{ p.path }}</dd></div>
                 <div><dt>上次检测</dt><dd>{{ fmtTime(p.lastRunAt) }}{{ p.lastSummary ? ` · ${p.lastSummary}` : '' }}</dd></div>
               </dl>
 
@@ -531,7 +531,7 @@ useHead({ title: '后台 · 插件' })
             </Badge>
           </div>
           <p class="plg-muted">
-            {{ proposal.pluginId }} · {{ proposal.action }} · {{ fmtTime(proposal.createdAt) }} · 由 {{ proposal.createdBy }} 生成
+            {{ proposal.pluginId }} · {{ proposal.action }} · {{ fmtTime(proposal.created_at) }} · 由 {{ proposal.createdBy }} 生成
             <template v-if="proposal.decidedBy"> · {{ proposal.decidedBy }} 于 {{ fmtTime(proposal.decidedAt) }} 处理</template>
           </p>
           <p v-if="proposal.executionNote" class="plg-muted">{{ proposal.executionNote }}</p>
@@ -549,7 +549,7 @@ useHead({ title: '后台 · 插件' })
       <p v-if="!data?.audit.length" class="plg-muted">暂无审计记录。开关、配置、低风险执行、提议与安装都会留痕。</p>
       <ol v-else class="plg-audit">
         <li v-for="a in data.audit" :key="a.id">
-          <code>{{ fmtTime(a.createdAt) }}</code>
+          <code>{{ fmtTime(a.created_at) }}</code>
           <span>{{ a.pluginId || '—' }}</span>
           <strong>{{ a.event }}</strong>
           <span class="plg-muted">{{ a.actor }}</span>

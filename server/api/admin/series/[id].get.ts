@@ -12,5 +12,5 @@ export default defineEventHandler((event) => {
        FROM posts p WHERE p.series_id = ? ORDER BY p.chapter_no, p.sort, p.id`,
     )
     .all(id)
-  return { ...series, posts, postCount: posts.length }
+  return { ...series, posts, post_count: posts.length }
 })

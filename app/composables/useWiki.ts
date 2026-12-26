@@ -1,7 +1,7 @@
 export type OutlineItem = { level: number; text: string; id: string }
 export type ChapterMeta = { id: number; position: number; title: string; chars: number }
 export type ChapterFull = ChapterMeta & { md: string; html: string; outline: OutlineItem[] }
-export type BookMeta = { id: number; slug: string; title: string; subtitle: string; sourceUrl: string; chapterCount: number }
+export type BookMeta = { id: number; slug: string; title: string; subtitle: string; source_url: string; chapter_count: number }
 export type Social = { key: string; label: string; value: string }
 export type Profile = {
   logo: string

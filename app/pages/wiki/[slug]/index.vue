@@ -32,11 +32,11 @@ if (!coll.value && !book.value) {
 const source = computed(() => coll.value ?? book.value)
 const grouped = computed(() => groupChaptersBySeries(source.value))
 const seriesCount = computed(() => grouped.value.groups.filter((g) => !g.isUngrouped).length)
-const chapterCount = computed(() => source.value?.postCount ?? source.value?.chapterCount ?? grouped.value.flat.length)
+const chapter_count = computed(() => source.value?.post_count ?? source.value?.chapter_count ?? grouped.value.flat.length)
 const minutes = computed(() => source.value?.minutes ?? 0)
 const isPaid = computed(() => source.value?.access === 'paid')
 const allPaid = computed(() => grouped.value.flat.length > 0
-  && grouped.value.flat.every((c) => c.effectiveAccess === 'paid'))
+  && grouped.value.flat.every((c) => c.effective_access === 'paid'))
 
 function chapterHref(c: TocChapter) {
   return c.slug ? `/paid/${slug}/${c.slug}` : `/books/${slug}/${c.id}`
@@ -49,10 +49,13 @@ function yuan(cents: number) {
   return `¥${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
 }
 
-useHead({
-  title: () => source.value?.title ?? '知识库',
-  meta: [{ name: 'description', content: () => source.value?.summary || source.value?.subtitle || '' }],
-})
+useSeo(() => ({
+  title: source.value?.seo_title || source.value?.title || '知识库',
+  description: source.value?.seo_description || source.value?.summary || source.value?.subtitle || '',
+  canonical_path: source.value?.canonical_path || `/wiki/${slug}`,
+  image: source.value?.social_image || source.value?.cover || '',
+  noindex: source.value?.indexable === 0 || source.value?.indexable === false,
+}))
 </script>
 
 <template>
@@ -74,7 +77,7 @@ useHead({
 
       <ul class="pd-meta">
         <li v-if="seriesCount">{{ seriesCount }} 个系列</li>
-        <li>{{ chapterCount }} 章</li>
+        <li>{{ chapter_count }} 章</li>
         <li v-if="minutes">约 {{ minutes }} 分钟</li>
         <li>
           <span class="pd-tag" :class="isPaid ? 'is-paid' : 'is-free'">
@@ -114,12 +117,12 @@ useHead({
           <ol class="pd-toc__list">
             <li v-for="(c, j) in g.chapters" :key="`${g.key}-${c.id}-${j}`">
               <NuxtLink :to="chapterHref(c)" class="pd-toc__item">
-                <span class="pd-toc__no">{{ String(c.chapterNo ?? j + 1).padStart(2, '0') }}</span>
+                <span class="pd-toc__no">{{ String(c.chapter_no ?? j + 1).padStart(2, '0') }}</span>
                 <span class="pd-toc__body">
                   <span class="pd-toc__title">{{ c.title }}</span>
-                  <span v-if="c.type !== 'article' || (c.effectiveAccess === 'paid' && !allPaid)" class="pd-toc__sub">
+                  <span v-if="c.type !== 'article' || (c.effective_access === 'paid' && !allPaid)" class="pd-toc__sub">
                     <span v-if="c.type !== 'article'" class="pd-badge">{{ c.type === 'video' ? '视频' : '音频' }}</span>
-                    <span v-if="c.effectiveAccess === 'paid' && !allPaid" class="pd-badge pd-badge--paid">付费</span>
+                    <span v-if="c.effective_access === 'paid' && !allPaid" class="pd-badge pd-badge--paid">付费</span>
                   </span>
                 </span>
               </NuxtLink>

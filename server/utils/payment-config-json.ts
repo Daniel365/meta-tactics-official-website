@@ -12,8 +12,15 @@
  * 导出密钥一律掩码 ********，绝不明文；导入白名单校验、掩码/空保留原密钥、
  * 预览 diff 后确认。渠道项写 payment_channel_configs 专用表
  * （整段加密 + 审计 + 热生效），通用项仍走配置中心 updateConfig。
+ * 通用项规范键 payment_*（payment_enabled / payment_manual_enabled /
+ * payment_manual_hint / payment_order_timeout_minutes /
+ * payment_refund_requires_review / payment_event_secret /
+ * payment_event_timestamp_tolerance_seconds）：导出只出规范键；导入兼容旧
+ * general.manual_enabled/manual_hint/event_secret、camelCase 与旧
+ * payment.* 全键写法，归一后只写规范键，规范键与旧键同现时规范键优先。
  */
-import { CONFIG_DEFS, cfgValue, updateConfig } from './config'
+import { CONFIG_DEFS, cfgValue, updateConfig, validateConfigValue } from './config'
+import { ensurePaymentEnabledBackfill } from './payment'
 import {
   getPaymentChannelConfig,
   isRemovedConfigField,
@@ -30,20 +37,44 @@ export const PAYMENT_JSON_VERSION = 1
 export const PAYMENT_APP_CODE = 'official'
 const MASK = '********'
 
-/** 通用项 JSON 路径 → 配置键 */
+/** 通用项规范键（导出只出这些键） */
+const GENERAL_EXPORT_KEYS = [
+  'payment_enabled',
+  'payment_manual_enabled',
+  'payment_manual_hint',
+  'payment_order_timeout_minutes',
+  'payment_refund_requires_review',
+  'payment_event_secret',
+  'payment_event_timestamp_tolerance_seconds',
+] as const
+/** 通用项 JSON 路径 → 规范配置键（旧键/camelCase 只作导入兼容） */
 const GENERAL_MAP: Record<string, string> = {
-  'general.manual_enabled': 'payment.manual_enabled',
-  'general.manual_hint': 'payment.manual_hint',
-  'general.event_secret': 'payment.event_secret',
-  // 历史 camelCase 写法兼容读入，导出只出下划线
-  'general.manualEnabled': 'payment.manual_enabled',
-  'general.manualHint': 'payment.manual_hint',
-  'general.eventSecret': 'payment.event_secret',
+  ...Object.fromEntries(GENERAL_EXPORT_KEYS.map((k) => [`general.${k}`, k])),
+  'general.manual_enabled': 'payment_manual_enabled',
+  'general.manual_hint': 'payment_manual_hint',
+  'general.event_secret': 'payment_event_secret',
+  'general.payment.manual_enabled': 'payment_manual_enabled',
+  'general.payment.manual_hint': 'payment_manual_hint',
+  'general.payment.event_secret': 'payment_event_secret',
+  // 历史 camelCase 写法兼容读入，导出只出规范键
+  'general.paymentEnabled': 'payment_enabled',
+  'general.manualEnabled': 'payment_manual_enabled',
+  'general.paymentManualEnabled': 'payment_manual_enabled',
+  'general.manualHint': 'payment_manual_hint',
+  'general.paymentManualHint': 'payment_manual_hint',
+  'general.orderTimeoutMinutes': 'payment_order_timeout_minutes',
+  'general.paymentOrderTimeoutMinutes': 'payment_order_timeout_minutes',
+  'general.refundRequiresReview': 'payment_refund_requires_review',
+  'general.paymentRefundRequiresReview': 'payment_refund_requires_review',
+  'general.eventSecret': 'payment_event_secret',
+  'general.paymentEventSecret': 'payment_event_secret',
+  'general.eventTimestampToleranceSeconds': 'payment_event_timestamp_tolerance_seconds',
+  'general.paymentEventTimestampToleranceSeconds': 'payment_event_timestamp_tolerance_seconds',
 }
-const GENERAL_EXPORT_KEYS = ['manual_enabled', 'manual_hint', 'event_secret'] as const
 const DEF_BY_KEY = new Map(CONFIG_DEFS.map((d) => [d.key, d]))
 
 export function exportPaymentConfigJson() {
+  ensurePaymentEnabledBackfill()
   const channels: Record<string, any> = {}
   for (const view of listPaymentChannelConfigs()) {
     const config: Record<string, unknown> = {}
@@ -65,7 +96,7 @@ export function exportPaymentConfigJson() {
   }
   const general: Record<string, unknown> = {}
   for (const field of GENERAL_EXPORT_KEYS) {
-    const key = GENERAL_MAP[`general.${field}`]!
+    const key = field
     const value = cfgValue(key)
     general[field] = DEF_BY_KEY.get(key)?.type === 'secret'
       ? (String(value) !== '' ? MASK : '')
@@ -100,6 +131,7 @@ function parseBool(raw: unknown, path: string): boolean {
 }
 
 function parsePaymentConfigJson(data: unknown): Entry[] {
+  ensurePaymentEnabledBackfill()
   if (!data || typeof data !== 'object' || Array.isArray(data))
     throw createError({ statusCode: 400, message: '导入内容必须是 JSON 对象' })
   const root = data as Record<string, unknown>
@@ -262,11 +294,15 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
   if (root.general !== undefined) {
     if (!root.general || typeof root.general !== 'object' || Array.isArray(root.general))
       throw createError({ statusCode: 400, message: 'general 必须是对象' })
+    const seenCanonicalGeneral = new Set<string>()
     for (const [k, raw] of Object.entries(root.general as Record<string, unknown>)) {
       const path = `general.${k}`
       const key = GENERAL_MAP[path]
       if (!key) { unknown.push(path); continue }
-      const field = key.replace('payment.', '')
+      // 规范键与旧键同现时规范键优先（旧键在后也不覆盖）
+      if (k === key) seenCanonicalGeneral.add(key)
+      else if (seenCanonicalGeneral.has(key)) continue
+      const field = key
       const def = DEF_BY_KEY.get(key)!
       const secret = def.type === 'secret'
       const current = cfgValue(key)
@@ -286,7 +322,11 @@ function parsePaymentConfigJson(data: unknown): Entry[] {
       }
       let value: unknown = raw
       if (def.type === 'boolean') value = parseBool(raw, path)
-      else if (typeof raw !== 'string')
+      else if (def.type === 'number') {
+        if (typeof raw !== 'number' && typeof raw !== 'string')
+          throw createError({ statusCode: 400, message: `${path} 必须是数字` })
+        value = validateConfigValue(key, raw)
+      } else if (typeof raw !== 'string')
         throw createError({ statusCode: 400, message: `${path} 必须是字符串` })
       pushEntry({
         key, label: def.label, secret,

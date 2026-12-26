@@ -8,7 +8,7 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<Record<string, unknown>>(event)
   const db = useDb()
   const title = str(body?.title, '标题', { required: true, max: 80 })
-  const collectionId = Number(body?.collectionId ?? body?.collection_id) || 0
+  const collectionId = Number(body?.collection_id ?? body?.collection_id) || 0
   if (!collectionId || !db.prepare('SELECT id FROM collections WHERE id = ?').get(collectionId))
     throw createError({ statusCode: 400, message: '所属合集不存在' })
   let slug = slugify(str(body?.slug, '地址', { max: 60 }) || title)

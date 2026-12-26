@@ -15,7 +15,7 @@ async function submit() {
   if (!v) { msg.value = '请输入购买凭证'; return }
   busy.value = true; msg.value = ''; ok.value = false
   try {
-    await $fetch('/api/paid/login', { method: 'POST', body: { userKey: v } })
+    await $fetch('/api/paid/login', { method: 'POST', body: { user_key: v } })
     ok.value = true
     msg.value = '已解锁，正在加载…'
     emit('unlocked')
