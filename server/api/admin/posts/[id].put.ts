@@ -2,6 +2,7 @@ import { BOARDS, POST_TYPES, ACCESSES, POST_STATUSES, resolvePostSeries, type Bo
 import { pick } from '../../../utils/enum'
 import { slugify, str } from '../../../utils/validate'
 import { ensureSeoSchema, postCanonicalPath, recordRedirect } from '../../../utils/seo'
+import { enqueueContentChange } from '../../../utils/webmaster'
 
 const boolInt = (v: unknown, fallback = 1) => v === undefined || v === null ? fallback : (v === false || v === 0 || v === '0' ? 0 : 1)
 
@@ -60,5 +61,6 @@ export default defineEventHandler(async (event) => {
   const coll = collectionId ? db.prepare('SELECT slug FROM collections WHERE id = ?').get(collectionId) as any : null
   const newPath = postCanonicalPath({ slug, board, canonical_path, collection_slug: coll?.slug ?? null })
   if (oldPath !== newPath) recordRedirect(oldPath, newPath)
+  enqueueContentChange('post', id, 'updated', oldPath)
   return db.prepare('SELECT id, slug, title, collection_id, series_id FROM posts WHERE id = ?').get(id)
 })

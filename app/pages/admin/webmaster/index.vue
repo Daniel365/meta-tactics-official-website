@@ -10,6 +10,29 @@ useHead({ title: '后台 · 站长工作台', meta: [{ name: 'robots', content: 
 
 const { data: overview } = await useFetch<any>('/api/admin/analytics/overview?days=7', { default: () => ({}) })
 const { data: health, refresh: refreshHealth } = await useFetch<any>('/api/admin/seo/health', { default: () => ({}) })
+const { data: monitor, refresh: refreshMonitor } = await useFetch<any>('/api/admin/seo/monitor', { default: () => ({}) })
+const runningJob = ref('')
+const JOB_LABEL: Record<string, string> = {
+  webmaster_health_check: '健康检查', seo_push_dispatch: '推送派发', seo_reconcile: '收录对账',
+  crawler_rollup: '爬虫汇总', content_health_check: '内容健康', geo_check_reminder: 'GEO 复测提醒',
+}
+const SEVERITY_LABEL: Record<string, string> = { critical: '严重', warning: '警告', info: '提示' }
+const OUTBOX_LABEL: Record<string, string> = { pending: '待推送', blocked: '阻塞', failed: '失败重试', submitted: '已提交' }
+async function runJob(job_type: string) {
+  if (runningJob.value) return
+  runningJob.value = job_type
+  try {
+    const r: any = await $fetch('/api/admin/seo/monitor/run', { method: 'POST', body: { job_type } })
+    toast.success(JOB_LABEL[job_type] || job_type, { description: r.summary })
+  } catch (e) { toast.error('任务失败', { description: errText(e) }) }
+  finally { runningJob.value = ''; await Promise.all([refreshMonitor(), refreshHealth()]) }
+}
+async function actIssue(id: number, action: string) {
+  try {
+    await $fetch(`/api/admin/seo/issues/${id}`, { method: 'POST', body: { action } })
+    await refreshMonitor()
+  } catch (e) { toast.error('操作失败', { description: errText(e) }) }
+}
 const submitResult = ref<any>(null)
 const submitting = ref('')
 
@@ -68,6 +91,72 @@ async function submit(channel: string) {
       <AdminStat label="GEO 引用率" :value="health.geo?.citation_rate != null ? `${health.geo.citation_rate}%` : '—'" :hint="`抽查 ${health.geo?.checks_total ?? 0} 次 · 已引用 ${health.geo?.cited_total ?? 0} 次`">
         <Bot />
       </AdminStat>
+    </div>
+
+    <AdminPanel title="总监控" :description="`总状态：${monitor.total_status_label || '—'}。提交≠抓取≠收录≠AI引用，分别看下面队列、爬虫与 GEO。`">
+      <template #actions>
+        <Badge :variant="monitor.total_status === 'ok' ? 'secondary' : 'outline'">{{ monitor.total_status_label || '—' }}</Badge>
+      </template>
+      <ul class="wm-rows">
+        <li><span>待处理问题</span><strong>严重 {{ monitor.issue_counts?.critical ?? 0 }} · 警告 {{ monitor.issue_counts?.warning ?? 0 }} · 提示 {{ monitor.issue_counts?.info ?? 0 }}</strong></li>
+        <li><span>URL 状态</span><strong>可收录 {{ monitor.url_summary?.indexable ?? 0 }} · 已提交 {{ monitor.url_summary?.submitted ?? 0 }} · 爬虫已抓 {{ monitor.url_summary?.crawled ?? 0 }}</strong></li>
+        <li><span>推送队列</span><strong>{{ (monitor.outbox_summary || []).map((x: any) => `${x.channel} ${OUTBOX_LABEL[x.status] || x.status} ${x.n}`).join(' · ') || '暂无队列' }}</strong></li>
+        <li><span>GEO 到期复测</span><strong>{{ monitor.geo?.due_count ?? 0 }} 个问题</strong></li>
+        <li><span>搜索表现</span><strong>{{ monitor.search_performance?.connected ? '已接入' : '未接入（需正式域名验证）' }}</strong></li>
+      </ul>
+      <div class="wm-actions">
+        <Button v-for="job in Object.keys(JOB_LABEL)" :key="job" variant="outline" size="sm" :disabled="!!runningJob" @click="runJob(job)">
+          <Loader2 v-if="runningJob === job" class="animate-spin" />
+          {{ runningJob === job ? '运行中…' : `运行${JOB_LABEL[job]}` }}
+        </Button>
+      </div>
+    </AdminPanel>
+
+    <AdminPanel title="待处理问题" description="同一问题重复检查不刷屏，修复后自动恢复；忽略后不再告警。">
+      <ul v-if="monitor.issues?.length" class="wm-rows">
+        <li v-for="issue in monitor.issues" :key="issue.id">
+          <span><strong>{{ issue.title }}</strong><small>{{ issue.detail }} · 出现 {{ issue.occurrence_count }} 次 · 最近 {{ issue.last_seen_at }}</small></span>
+          <span class="wm-issue-actions">
+            <Badge variant="outline">{{ SEVERITY_LABEL[issue.severity] || issue.severity }}</Badge>
+            <Button v-if="issue.status === 'open'" variant="ghost" size="sm" @click="actIssue(issue.id, 'acknowledge')">确认</Button>
+            <Button variant="ghost" size="sm" @click="actIssue(issue.id, 'ignore')">忽略</Button>
+          </span>
+        </li>
+      </ul>
+      <p v-else class="wm-empty">暂无待处理问题。</p>
+    </AdminPanel>
+
+    <div class="wm-columns">
+      <AdminPanel title="任务运行" description="开关与周期在定时任务页维护；推送派发默认关，域名就绪后开启。">
+        <ul v-if="monitor.tasks?.length" class="wm-rows">
+          <li v-for="task in monitor.tasks" :key="task.id">
+            <span><strong>{{ task.name }}</strong><small>{{ task.enabled ? task.cron_text : '已关闭' }} · 上次 {{ task.last_run_at || '未运行' }} · 下次 {{ task.next_run_at || '—' }}</small><small>{{ task.last_message || '' }}</small></span>
+            <Badge variant="outline">{{ task.running ? '运行中' : task.last_status || '未运行' }}</Badge>
+          </li>
+        </ul>
+        <p v-else class="wm-empty">任务尚未注册，重启官网后出现。</p>
+        <ul v-if="monitor.runs?.length" class="wm-rows">
+          <li v-for="run in monitor.runs.slice(0, 6)" :key="run.id">
+            <span><strong>{{ JOB_LABEL[run.job_type] || run.job_type }}</strong><small>{{ run.started_at }} · {{ run.summary }}</small></span>
+            <Badge variant="outline">{{ run.status }}</Badge>
+          </li>
+        </ul>
+      </AdminPanel>
+
+      <AdminPanel title="爬虫抓取" :description="monitor.crawler?.note || '爬虫逐路径记录。'">
+        <ul v-if="monitor.crawler?.by_bot_7d?.length" class="wm-rows">
+          <li v-for="bot in monitor.crawler.by_bot_7d" :key="bot.bot_name">
+            <span>{{ bot.bot_name }}</span><strong>{{ bot.hits }} 次 · 异常 {{ bot.errors }} · 最近 {{ bot.last_seen_at }}</strong>
+          </li>
+        </ul>
+        <p v-else class="wm-empty">近 7 天暂无爬虫逐路径记录（正式域名上线后才有真实抓取）。</p>
+        <ul v-if="monitor.outbox_recent?.length" class="wm-rows">
+          <li v-for="item in monitor.outbox_recent.slice(0, 6)" :key="item.id">
+            <span><strong>{{ item.channel }} · {{ item.url }}</strong><small>{{ item.change_type }} · {{ item.error_message || item.updated_at }}</small></span>
+            <Badge variant="outline">{{ OUTBOX_LABEL[item.status] || item.status }}</Badge>
+          </li>
+        </ul>
+      </AdminPanel>
     </div>
 
     <AdminPanel
@@ -204,6 +293,7 @@ async function submit(channel: string) {
 .wm-empty { margin-top: 0; }
 .wm-funnel { flex-direction: row !important; align-items: center; gap: 7px !important; }
 .wm-funnel svg { width: 14px; height: 14px; color: var(--adm-accent); }
+.wm-issue-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 @media (max-width: 1100px) { .wm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 820px) { .wm-columns { grid-template-columns: 1fr; } }
 @media (max-width: 560px) {

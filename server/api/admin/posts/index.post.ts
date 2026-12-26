@@ -2,6 +2,7 @@ import { BOARDS, POST_TYPES, ACCESSES, POST_STATUSES, resolvePostSeries, type Bo
 import { pick } from '../../../utils/enum'
 import { slugify, str } from '../../../utils/validate'
 import { ensureSeoSchema } from '../../../utils/seo'
+import { enqueueContentChange } from '../../../utils/webmaster'
 
 const boolInt = (v: unknown) => v === undefined || v === null ? 1 : (v === false || v === 0 || v === '0' ? 0 : 1)
 
@@ -47,5 +48,7 @@ export default defineEventHandler(async (event) => {
     canonical_path,
     boolInt(body?.indexable),
   )
-  return { id: Number(r.lastInsertRowid), slug, collection_id: collectionId, series_id: seriesId }
+  const id = Number(r.lastInsertRowid)
+  enqueueContentChange('post', id, 'created')
+  return { id, slug, collection_id: collectionId, series_id: seriesId }
 })

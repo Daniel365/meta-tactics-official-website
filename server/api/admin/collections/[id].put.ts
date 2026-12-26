@@ -2,6 +2,7 @@ import { COLLECTION_KINDS, BOARDS, ACCESSES, type CollectionKind, type Board, ty
 import { pick } from '../../../utils/enum'
 import { slugify, str } from '../../../utils/validate'
 import { collectionCanonicalPath, ensureSeoSchema, postCanonicalPath, recordRedirect } from '../../../utils/seo'
+import { enqueueContentChange } from '../../../utils/webmaster'
 
 const boolInt = (v: unknown, fallback = 1) => v === undefined || v === null ? fallback : (v === false || v === 0 || v === '0' ? 0 : 1)
 
@@ -54,5 +55,6 @@ export default defineEventHandler(async (event) => {
       if (before !== after) recordRedirect(before, after)
     }
   }
+  enqueueContentChange('collection', id, 'updated', oldPath)
   return db.prepare('SELECT id, slug, title FROM collections WHERE id = ?').get(id)
 })

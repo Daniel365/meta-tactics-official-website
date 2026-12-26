@@ -17,6 +17,7 @@ import { cfgNumber, cfgString } from './config'
 import { getDigest, last30daysInstalled, syncDigest, syncTrends, trendsQuery } from './trends'
 import { registerTask, type TaskResult } from './scheduler'
 import { assistantPatrol } from './assistant'
+import { runWebmasterJob } from './webmaster'
 
 /** AIHOT 同一 IP 每小时 150 次总上限：默认 6 小时一次，一天 4 次，给手动刷新留足余量 */
 const AIHOT_CRON = '0 */6 * * *'
@@ -105,4 +106,25 @@ export function registerBuiltinTasks() {
       return assistantPatrol()
     },
   })
+
+  // 站长总监控：内置服务负责检查/队列/问题清单，调度器只触发。推送任务默认关，
+  // 正式域名与渠道凭据就绪后在定时任务页开启；未就绪时手动运行也只排队不外发。
+  const webmasterJobs: [string, string, string, string, boolean][] = [
+    ['webmaster_health_check', '站长健康检查', '关键路由、robots、sitemap、canonical、付费泄漏与重定向链检查。', '0 */6 * * *', true],
+    ['seo_push_dispatch', '收录推送派发', '处理 IndexNow / 百度推送队列与失败退避重试；域名未就绪不外发。', '*/15 * * * *', false],
+    ['seo_reconcile', '收录对账', 'sitemap 与公开内容对账，补漏推、清失效 URL、回填爬虫抓取。', '20 3 * * *', true],
+    ['crawler_rollup', '爬虫汇总与分析聚合', '爬虫逐路径日汇总、分析日聚合与明细清理。', '40 3 * * *', true],
+    ['content_health_check', '内容健康检查', 'SEO 字段、重复标题、孤儿页等内容健康问题清单。', '0 4 * * 2', true],
+    ['geo_check_reminder', 'GEO 复测提醒', '生成到期 GEO 问题复测清单，不自动询问 AI 平台。', '0 9 * * 1', true],
+  ]
+  for (const [id, name, description, defaultCron, defaultEnabled] of webmasterJobs) {
+    registerTask({
+      id, name, description, defaultCron, defaultEnabled,
+      run: async (): Promise<TaskResult> => {
+        if (!isInitialized()) return { status: 'skipped', message: '官网未初始化，站长监控跳过' }
+        const r: any = await runWebmasterJob(id, 'schedule')
+        return { status: r.status === 'blocked' ? 'skipped' : r.status === 'error' ? 'error' : 'ok', message: r.summary }
+      },
+    })
+  }
 }
