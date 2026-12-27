@@ -434,7 +434,8 @@ async function logout() {
   height: 58px;
   padding: 0 28px;
   border-bottom: 1px solid var(--adm-line, #1a212b);
-  background: var(--adm-topbar-bg, rgba(11, 13, 17, 0.82));
+  /* 实底：半透明时滚动内容透到面包屑下会叠字 */
+  background: var(--adm-bg, #0b0d11);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
@@ -447,13 +448,19 @@ async function logout() {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 10.5px;
   letter-spacing: 0.14em;
   color: var(--adm-ink-dim2, #6f7a89);
   text-transform: uppercase;
 }
+.adm-topbar__crumb > span { overflow: hidden; text-overflow: ellipsis; }
 .adm-topbar__crumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--adm-ink, #ebf0f5);
   font-family: var(--font-text);
   font-size: 13px;
@@ -461,6 +468,7 @@ async function logout() {
   font-weight: 500;
 }
 .adm-topbar__dot {
+  flex: 0 0 auto;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -486,8 +494,8 @@ async function logout() {
 .adm-topbar__sep {
   color: var(--adm-ink-dim6, #3b4451);
 }
-.adm-topbar__theme { margin-left: auto; }
-.adm-topbar__out { }
+.adm-topbar__theme { margin-left: auto; flex: 0 0 auto; }
+.adm-topbar__out { flex: 0 0 auto; }
 .adm-content {
   flex: 1;
   padding: 34px clamp(20px, 3.4vw, 48px) 72px;

@@ -113,9 +113,9 @@ async function submit(channel: string) {
     </AdminPanel>
 
     <AdminPanel title="待处理问题" description="同一问题重复检查不刷屏，修复后自动恢复；忽略后不再告警。">
-      <ul v-if="monitor.issues?.length" class="wm-rows">
+      <ul v-if="monitor.issues?.length" class="wm-issues">
         <li v-for="issue in monitor.issues" :key="issue.id">
-          <span><strong>{{ issue.title }}</strong><small>{{ issue.detail }} · 出现 {{ issue.occurrence_count }} 次 · 最近 {{ issue.last_seen_at }}</small></span>
+          <span class="wm-detail-main"><strong>{{ issue.title }}</strong><small>{{ issue.detail }} · 出现 {{ issue.occurrence_count }} 次 · 最近 {{ issue.last_seen_at }}</small></span>
           <span class="wm-issue-actions">
             <Badge variant="outline">{{ SEVERITY_LABEL[issue.severity] || issue.severity }}</Badge>
             <Button v-if="issue.status === 'open'" variant="ghost" size="sm" @click="actIssue(issue.id, 'acknowledge')">确认</Button>
@@ -128,16 +128,16 @@ async function submit(channel: string) {
 
     <div class="wm-columns">
       <AdminPanel title="任务运行" description="开关与周期在定时任务页维护；推送派发默认关，域名就绪后开启。">
-        <ul v-if="monitor.tasks?.length" class="wm-rows">
+        <ul v-if="monitor.tasks?.length" class="wm-detail">
           <li v-for="task in monitor.tasks" :key="task.id">
-            <span><strong>{{ task.name }}</strong><small>{{ task.enabled ? task.cron_text : '已关闭' }} · 上次 {{ task.last_run_at || '未运行' }} · 下次 {{ task.next_run_at || '—' }}</small><small>{{ task.last_message || '' }}</small></span>
+            <span class="wm-detail-main"><strong>{{ task.name }}</strong><small>{{ task.enabled ? task.cron_text : '已关闭' }} · 上次 {{ task.last_run_at || '未运行' }} · 下次 {{ task.next_run_at || '—' }}</small><small>{{ task.last_message || '' }}</small></span>
             <Badge variant="outline">{{ task.running ? '运行中' : task.last_status || '未运行' }}</Badge>
           </li>
         </ul>
         <p v-else class="wm-empty">任务尚未注册，重启官网后出现。</p>
-        <ul v-if="monitor.runs?.length" class="wm-rows">
+        <ul v-if="monitor.runs?.length" class="wm-detail">
           <li v-for="run in monitor.runs.slice(0, 6)" :key="run.id">
-            <span><strong>{{ JOB_LABEL[run.job_type] || run.job_type }}</strong><small>{{ run.started_at }} · {{ run.summary }}</small></span>
+            <span class="wm-detail-main"><strong>{{ JOB_LABEL[run.job_type] || run.job_type }}</strong><small>{{ run.started_at }} · {{ run.summary }}</small></span>
             <Badge variant="outline">{{ run.status }}</Badge>
           </li>
         </ul>
@@ -150,9 +150,9 @@ async function submit(channel: string) {
           </li>
         </ul>
         <p v-else class="wm-empty">近 7 天暂无爬虫逐路径记录（正式域名上线后才有真实抓取）。</p>
-        <ul v-if="monitor.outbox_recent?.length" class="wm-rows">
+        <ul v-if="monitor.outbox_recent?.length" class="wm-detail">
           <li v-for="item in monitor.outbox_recent.slice(0, 6)" :key="item.id">
-            <span><strong>{{ item.channel }} · {{ item.url }}</strong><small>{{ item.change_type }} · {{ item.error_message || item.updated_at }}</small></span>
+            <span class="wm-detail-main"><strong>{{ item.channel }} · {{ item.url }}</strong><small>{{ item.change_type }} · {{ item.error_message || item.updated_at }}</small></span>
             <Badge variant="outline">{{ OUTBOX_LABEL[item.status] || item.status }}</Badge>
           </li>
         </ul>
@@ -195,9 +195,9 @@ async function submit(channel: string) {
         {{ submitResult.ok ? '已处理' : '未提交' }}：{{ submitResult.action || submitResult.note || submitResult.reason || submitResult.status || '' }}
         <span v-if="submitResult.sitemap_url">sitemap：{{ submitResult.sitemap_url }}</span>
       </p>
-      <ul v-if="health.submissions?.length" class="wm-rows">
+      <ul v-if="health.submissions?.length" class="wm-detail">
         <li v-for="item in health.submissions" :key="item.id">
-          <span><strong>{{ item.channel }}</strong><small>{{ item.created_at }} · {{ item.receipt }}</small></span>
+          <span class="wm-detail-main"><strong>{{ item.channel }}</strong><small>{{ item.created_at }} · {{ item.receipt }}</small></span>
           <Badge variant="outline">{{ item.status }}</Badge>
         </li>
       </ul>
@@ -268,7 +268,7 @@ async function submit(channel: string) {
 <style scoped>
 .wm-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .wm-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
-.wm-checks, .wm-rows { list-style: none; margin: 0; padding: 0; }
+.wm-checks, .wm-rows, .wm-issues, .wm-detail { list-style: none; margin: 0; padding: 0; }
 .wm-checks li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--adm-line); }
 .wm-checks li:first-child { border-top: 0; padding-top: 0; }
 .wm-checks svg { width: 17px; height: 17px; }
@@ -282,7 +282,8 @@ async function submit(channel: string) {
 .wm-rows li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--adm-line); font-size: 13px; color: var(--adm-ink-muted); }
 .wm-rows li:first-child { border-top: 0; padding-top: 0; }
 .wm-rows li:last-child { padding-bottom: 0; }
-.wm-rows strong { color: var(--adm-ink); font-weight: 550; text-align: right; overflow-wrap: anywhere; }
+/* 键值行：值在右列右对齐；只作用于 li 直系 strong，避免误伤描述行标题 */
+.wm-rows li > strong { color: var(--adm-ink); font-weight: 550; text-align: right; overflow-wrap: anywhere; }
 .wm-rows li > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .wm-rows small { font-size: 11.5px; color: var(--adm-ink-dim3); overflow-wrap: anywhere; }
 .wm-links { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; }
@@ -293,6 +294,14 @@ async function submit(channel: string) {
 .wm-empty { margin-top: 0; }
 .wm-funnel { flex-direction: row !important; align-items: center; gap: 7px !important; }
 .wm-funnel svg { width: 14px; height: 14px; color: var(--adm-accent); }
+/* 描述行（待处理问题/任务/记录/队列/提交）：左标题+描述左对齐，右徽标与操作 */
+.wm-issues li, .wm-detail li { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--adm-line); font-size: 13px; color: var(--adm-ink-muted); }
+.wm-issues li:first-child, .wm-detail li:first-child { border-top: 0; padding-top: 0; }
+.wm-issues li:last-child, .wm-detail li:last-child { padding-bottom: 0; }
+.wm-detail-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; text-align: left; }
+.wm-detail-main strong { color: var(--adm-ink); font-weight: 550; text-align: left; overflow-wrap: anywhere; }
+.wm-detail-main small { font-size: 11.5px; line-height: 1.5; color: var(--adm-ink-dim3); overflow-wrap: anywhere; }
+.wm-detail li > :deep([data-slot='badge']) { flex-shrink: 0; margin-top: 1px; }
 .wm-issue-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 @media (max-width: 1100px) { .wm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 820px) { .wm-columns { grid-template-columns: 1fr; } }
@@ -300,5 +309,7 @@ async function submit(channel: string) {
   .wm-stats { grid-template-columns: 1fr; }
   .wm-checks li { grid-template-columns: auto minmax(0, 1fr); }
   .wm-checks :deep([data-slot='badge']) { grid-column: 2; justify-self: start; }
+  .wm-issues li, .wm-detail li { flex-wrap: wrap; gap: 6px 12px; }
+  .wm-issue-actions { margin-left: auto; }
 }
 </style>
